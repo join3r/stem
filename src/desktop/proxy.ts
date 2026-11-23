@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { createGunzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { createGunzip, gzip } from 'node:zlib';
 import { log } from '../server/log';
 import {
   BROWSER_END_FRAME,
@@ -42,6 +43,7 @@ import { isUploadHandle } from '../server/files/staging';
 import type { ServerCredentials } from './server-endpoint';
 import { uploadBytes, uploadFile } from './file-transfer';
 import { MAIL_DELTA_HEADER, MAIL_DELTA_VALUE } from '../shared/mail-delta';
+import { RPC_FEATURE_GZIP_BODY } from '../shared/rpc-features';
 import { createOfflineCache } from './offline-cache';
 import type { OAuthCourier } from './oauth-courier';
 import { updateClientQuickChat, withClientSettings } from './settings';
@@ -184,6 +186,19 @@ export const EXTERNAL_SERVER_URL = process.env.STEM_SERVER_URL?.trim() || null;
  * that legitimately happens.
  */
 const RPC_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * How long the reachability probe waits. A call that failed is not proof the
+ * server is gone: a ten-minute RPC that ran out its deadline on a slow uplink,
+ * or a socket reset mid-upload, says nothing about whether a small request gets
+ * through. The banner goes up only when this probe also gets no answer.
+ */
+const PROBE_TIMEOUT_MS = 20_000;
+
+/** /rpc bodies at least this big go up gzipped, to a server that reads them. */
+const GZIP_BODY_MIN_BYTES = 64 * 1024;
+
+const gzipAsync = promisify(gzip);
 
 /** Reconnect backoff for the event stream. */
 const RECONNECT_BASE_MS = 250;
@@ -415,7 +430,7 @@ function jpegName(name: string): string {
 function postJson(
   url: string,
   headers: Record<string, string>,
-  body: string,
+  body: string | Buffer,
   signal: AbortSignal
 ): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
@@ -485,6 +500,39 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
    * that threw, or one that did not.
    */
   let reachable = true;
+  /** The server reads gzipped /rpc bodies (learned from GET /channels). */
+  let gzipBodies = false;
+  let probing: Promise<void> | null = null;
+
+  function learnFeatures(body: { features?: unknown } | null): void {
+    gzipBodies = Array.isArray(body?.features) && body.features.includes(RPC_FEATURE_GZIP_BODY);
+  }
+
+  /**
+   * Something failed on the wire; find out whether the server is actually gone
+   * before telling the windows so. One small GET, one at a time: any status
+   * line means it is there. Without this a single mirror upload that ran out
+   * its deadline on a hospital uplink put the "can't reach its server" banner
+   * up every ten minutes while everything else was answering.
+   */
+  function checkReachable(): void {
+    if (closed || probing) return;
+    probing = (async () => {
+      try {
+        const res = await fetch(`${base}/channels`, {
+          headers: { authorization: auth },
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+        });
+        learnFeatures((await res.json().catch(() => null)) as { features?: unknown } | null);
+        setReachable(true);
+      } catch (e) {
+        log('proxy', 'the reachability check got no answer', { error: String((e as Error)?.message ?? e) });
+        setReachable(false);
+      } finally {
+        probing = null;
+      }
+    })();
+  }
 
   function setReachable(next: boolean): void {
     // Tearing the stream down on quit produces exactly the error a lost server
@@ -627,12 +675,22 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
 
   async function post(channel: string, args: unknown[], signal?: AbortSignal): Promise<unknown> {
     let res: { status: number; text: string };
+    const json = JSON.stringify({ channel, args });
+    // A big body (a mirrored folder's manifest, a long pasted document) goes up
+    // gzipped when the server reads that: JSON this repetitive shrinks ~13x,
+    // which on a ~20 KB/s uplink is the difference between seconds and never.
+    const zip = gzipBodies && Buffer.byteLength(json) >= GZIP_BODY_MIN_BYTES;
     try {
       res = await postJson(
         `${base}/rpc`,
         // Mail answers as deltas: the renderer merges them (useMail.ts).
-        { 'content-type': 'application/json', authorization: auth, [MAIL_DELTA_HEADER]: MAIL_DELTA_VALUE },
-        JSON.stringify({ channel, args }),
+        {
+          'content-type': 'application/json',
+          authorization: auth,
+          [MAIL_DELTA_HEADER]: MAIL_DELTA_VALUE,
+          ...(zip ? { 'content-encoding': 'gzip' } : {})
+        },
+        zip ? await gzipAsync(json) : json,
         // A caller's own signal (a cancellable prefetch) on top of the timeout
         // every call gets. Either one aborting aborts the request.
         signal ? AbortSignal.any([signal, AbortSignal.timeout(RPC_TIMEOUT_MS)]) : AbortSignal.timeout(RPC_TIMEOUT_MS)
@@ -643,7 +701,7 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
       // whole design: a server that replies with an error is a server that is
       // up, and its answer is the truth however unwelcome.
       if (signal?.aborted) throw e;
-      setReachable(false);
+      checkReachable();
       const cached = cache.replay(channel, args);
       if (cached !== undefined) return cached;
       // Distinct from a call the server answered, and the only error shape here
@@ -1296,8 +1354,10 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
       // A connect that could not even be made. Note this fires on the RECONNECT,
       // not on the drop that caused it: a stream ending is routine (a proxy
       // recycling a connection, a laptop's wifi handing over) and the honest
-      // test of whether the server is gone is whether we can get back to it.
-      setReachable(false);
+      // test of whether the server is gone is whether we can get back to it —
+      // asked with a small request, since a saturated link can time out a
+      // connect while the server is answering everything else.
+      checkReachable();
       scheduleReconnect();
     });
     req.end();
@@ -1339,8 +1399,9 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
       setReachable(false);
       return remembered;
     }
-    const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: string[] } | null;
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: string[]; features?: unknown } | null;
     setReachable(true);
+    learnFeatures(body);
     if (!res.ok || !body?.ok || !Array.isArray(body.result)) {
       throw new Error(`Stem's server would not list its channels (HTTP ${res.status})`);
     }

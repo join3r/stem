@@ -17,7 +17,7 @@ import {
 import { enrichConnectedFolders } from '../connected-folders/enrich';
 import { sampleFolder } from '../connected-folders/sample';
 import { suggestFolderSettings } from '../connected-folders/suggest';
-import { applyMirror, coerceManifestEntries, diffMirror, readMirrorSkipped, recordMirrorSkipped } from '../mirror';
+import { applyMirror, coerceDiffRequest, diffMirror, readMirrorSkipped, recordMirrorSkipped } from '../mirror';
 import { mirrorSyncApplied, mirrorSyncEnded, mirrorSyncPlanned } from '../mirror/sync-activity';
 import type { CallerContext } from './guard';
 import { MIRROR_FOLDERS_FRAME } from '../../shared/types';
@@ -307,9 +307,9 @@ export function registerWorkspaceIpc(deps: IpcDeps): void {
       label: f.label
     }));
   });
-  registerServer('mirror:diff', async (caller: CallerContext, folderId: string, payload: { files?: unknown }) => {
+  registerServer('mirror:diff', async (caller: CallerContext, folderId: string, payload: unknown) => {
     const folder = await clientFolderOf(caller, folderId);
-    const diff = await diffMirror(folderId, coerceManifestEntries(payload.files));
+    const diff = await diffMirror(folderId, coerceDiffRequest(payload));
     // The diff is where the server first learns a round's size — a first sync
     // of a big folder runs for a long time, and belongs in background activity.
     mirrorSyncPlanned(folderId, folder.label, diff.want.length + diff.delete.length);

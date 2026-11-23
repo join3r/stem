@@ -3,7 +3,13 @@ import { join, sep } from 'node:path';
 import { log } from '../../server/log';
 import { uploadFile } from '../file-transfer';
 import type { ServerCredentials } from '../server-endpoint';
-import type { ConnectedFolder, MirrorApplyInput, MirrorDiffResult, MirrorFolderInfo } from '../../shared/types';
+import type {
+  ConnectedFolder,
+  MirrorApplyInput,
+  MirrorDiffResult,
+  MirrorFolderInfo,
+  MirrorManifestEntry
+} from '../../shared/types';
 import { scanMirrorRoot } from './scan';
 import { readMirroredFolders, writeMirroredFolders, type MirroredFolder } from './store';
 
@@ -72,6 +78,15 @@ interface Entry {
   lastError?: string;
   /** Files seen by the last completed scan — the "suddenly empty" tripwire. */
   lastCount: number;
+  /**
+   * What the server's manifest holds for this folder as of the last completed
+   * round, in this machine's {size, mtime} terms, and the manifest's epoch then.
+   * With both, a round sends only the rels that differ from this — a few
+   * hundred bytes instead of the whole ~12 MB scan of a 90k-file folder. Null
+   * until a full round against an epoch-aware server finished. Memory only: a
+   * restart costs one full diff per folder.
+   */
+  synced: { epoch: string; files: Map<string, { size: number; mtimeMs: number }> } | null;
 }
 
 export function createMirrorHost(deps: MirrorHostDeps): MirrorHost {
@@ -82,7 +97,17 @@ export function createMirrorHost(deps: MirrorHostDeps): MirrorHost {
   function ensureEntry(folder: MirroredFolder): Entry {
     let entry = entries.get(folder.folderId);
     if (!entry) {
-      entry = { folder, watcher: null, timer: null, dueAt: 0, running: false, dirty: false, frozen: false, lastCount: 0 };
+      entry = {
+        folder,
+        watcher: null,
+        timer: null,
+        dueAt: 0,
+        running: false,
+        dirty: false,
+        frozen: false,
+        lastCount: 0,
+        synced: null
+      };
       entries.set(folder.folderId, entry);
     } else {
       entry.folder = folder;
@@ -190,7 +215,9 @@ export function createMirrorHost(deps: MirrorHostDeps): MirrorHost {
       return;
     }
     ensureWatcher(entry);
-    const diff = (await deps.invoke('mirror:diff', [folderId, { files: scan.entries }])) as MirrorDiffResult;
+    const diff = await diffRound(entry, scan.entries);
+    /** Rels that did not land this round; they stay "changed" for the next one. */
+    const notLanded = new Set<string>();
 
     const bySize = new Map(scan.entries.map((e) => [e.rel, e]));
     const wanted = diff.want.map((rel) => bySize.get(rel)).filter((e): e is NonNullable<typeof e> => !!e);
@@ -213,6 +240,7 @@ export function createMirrorHost(deps: MirrorHostDeps): MirrorHost {
               // A file that changed or vanished mid-round is the next round's
               // problem; one unreadable file must not stop the other 399.
               failed++;
+              notLanded.add(item.rel);
               log('mirror-host', 'could not upload one file', {
                 folderId,
                 rel: item.rel,
@@ -225,6 +253,7 @@ export function createMirrorHost(deps: MirrorHostDeps): MirrorHost {
       if (puts.length) {
         const res = (await deps.invoke('mirror:apply', [folderId, { puts, deletes: [] }])) as { failed: string[] };
         failed += res.failed.length;
+        for (const rel of res.failed) notLanded.add(rel);
       }
     }
 
@@ -235,7 +264,41 @@ export function createMirrorHost(deps: MirrorHostDeps): MirrorHost {
     await deps.invoke('mirror:report', [folderId, { state: 'ok', skipped: scan.skipped }]);
     entry.frozen = false;
     entry.lastCount = scan.entries.length;
+    // The round landed: the manifest now matches this scan, except what failed.
+    entry.synced = diff.epoch
+      ? {
+          epoch: diff.epoch,
+          files: new Map(
+            scan.entries.filter((e) => !notLanded.has(e.rel)).map((e) => [e.rel, { size: e.size, mtimeMs: e.mtimeMs }])
+          )
+        }
+      : null;
     if (failed) scheduleSync(folderId, RETRY_MS);
+  }
+
+  /**
+   * Ask the server what to move. After a completed round against a server that
+   * named its manifest's epoch, only the difference from that round goes up;
+   * otherwise — first round, older server, or a server whose manifest moved on
+   * (`resync`) — the whole scan does. An older server never answers an epoch,
+   * so it never sees the changes-only form (it would read it as "no files" and
+   * ask for everything to be deleted).
+   */
+  async function diffRound(entry: Entry, files: MirrorManifestEntry[]): Promise<MirrorDiffResult> {
+    const { folderId } = entry.folder;
+    const synced = entry.synced;
+    if (synced) {
+      const changed = files.filter((e) => {
+        const had = synced.files.get(e.rel);
+        return !had || had.size !== e.size || had.mtimeMs !== e.mtimeMs;
+      });
+      const present = new Set(files.map((e) => e.rel));
+      const removed = [...synced.files.keys()].filter((rel) => !present.has(rel));
+      const diff = (await deps.invoke('mirror:diff', [folderId, { since: synced.epoch, changed, removed }])) as MirrorDiffResult;
+      if (!diff.resync) return diff;
+      entry.synced = null;
+    }
+    return (await deps.invoke('mirror:diff', [folderId, { files }])) as MirrorDiffResult;
   }
 
   /**

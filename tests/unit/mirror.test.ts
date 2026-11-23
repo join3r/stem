@@ -17,6 +17,7 @@ process.env.STEM_UPLOADS_DIR = join(root, 'uploads');
 
 import {
   applyMirror,
+  coerceDiffRequest,
   coerceManifestEntries,
   diffMirror,
   MAX_APPLY_ENTRIES,
@@ -63,7 +64,7 @@ describe('diff and apply', () => {
       { rel: 'a.md', size: 2, mtimeMs: 100 },
       { rel: 'sub/dir/b.md', size: 3, mtimeMs: 200 }
     ]);
-    expect((await diffMirror(id, client)).want.sort()).toEqual(['a.md', 'sub/dir/b.md']);
+    expect((await diffMirror(id, { files: client })).want.sort()).toEqual(['a.md', 'sub/dir/b.md']);
 
     await applyMirror(id, {
       puts: [
@@ -75,11 +76,11 @@ describe('diff and apply', () => {
     expect(existsSync(join(mirrorRoot(id), 'sub/dir/b.md'))).toBe(true);
     // Spent handles leave no staging shell behind for the TTL sweep.
     expect(readdirSync(join(root, 'uploads'))).toEqual([]);
-    expect(await diffMirror(id, client)).toEqual<MirrorDiffResult>({ want: [], delete: [] });
+    expect(await diffMirror(id, { files: client })).toMatchObject<MirrorDiffResult>({ want: [], delete: [] });
 
     // The file changes on the device → wanted again; it disappears → a delete.
     const changed = coerceManifestEntries([{ rel: 'a.md', size: 5, mtimeMs: 300 }]);
-    const diff = await diffMirror(id, changed);
+    const diff = await diffMirror(id, { files: changed });
     expect(diff.want).toEqual(['a.md']);
     expect(diff.delete).toEqual(['sub/dir/b.md']);
 
@@ -91,6 +92,29 @@ describe('diff and apply', () => {
     expect(existsSync(mirrorRoot(id))).toBe(true);
   });
 
+  it('answers a changes-only diff against the epoch it named, and resync for any other', async () => {
+    const id = 'folder-delta';
+    const full = await diffMirror(id, { files: coerceManifestEntries([{ rel: 'a.md', size: 2, mtimeMs: 100 }, { rel: 'b.md', size: 2, mtimeMs: 100 }]) });
+    expect(full.epoch).toBeTruthy();
+    await applyMirror(id, {
+      puts: [
+        { rel: 'a.md', handle: await stage('a.md', 'hi'), size: 2, mtimeMs: 100 },
+        { rel: 'b.md', handle: await stage('b.md', 'yo'), size: 2, mtimeMs: 100 }
+      ],
+      deletes: []
+    });
+    // The apply kept the epoch; only what changed is named, and only what differs is wanted.
+    const delta = await diffMirror(
+      id,
+      coerceDiffRequest({ since: full.epoch, changed: [{ rel: 'a.md', size: 2, mtimeMs: 100 }, { rel: 'c.md', size: 1, mtimeMs: 5 }], removed: ['b.md', 'never.md'] })
+    );
+    expect(delta).toEqual<MirrorDiffResult>({ want: ['c.md'], delete: ['b.md'], epoch: full.epoch });
+    // A stale or made-up epoch is never diffed against: the client sends the full list.
+    expect(await diffMirror(id, coerceDiffRequest({ since: 'other', changed: [], removed: [] }))).toEqual({ want: [], delete: [], resync: true });
+    // No `since` → the full form, exactly as an old client sends it.
+    expect(coerceDiffRequest({ files: [{ rel: 'a.md', size: 1, mtimeMs: 1 }] })).toEqual({ files: [{ rel: 'a.md', size: 1, mtimeMs: 1 }] });
+  });
+
   it('reports an expired handle as failed instead of failing the batch', async () => {
     const res = await applyMirror('folder-2', {
       puts: [{ rel: 'a.md', handle: 'stem-upload:00000000-0000-4000-8000-000000000000', size: 1, mtimeMs: 1 }],
@@ -98,7 +122,7 @@ describe('diff and apply', () => {
     });
     expect(res).toMatchObject({ applied: 0, failed: ['a.md'] });
     // Not in the manifest → the next diff asks for it again.
-    const diff = await diffMirror('folder-2', coerceManifestEntries([{ rel: 'a.md', size: 1, mtimeMs: 1 }]));
+    const diff = await diffMirror('folder-2', { files: coerceManifestEntries([{ rel: 'a.md', size: 1, mtimeMs: 1 }]) });
     expect(diff.want).toEqual(['a.md']);
   });
 

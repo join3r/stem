@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { MirrorApplyInput, MirrorDiffResult, MirrorManifestEntry } from '../../shared/types';
+import type { MirrorApplyInput, MirrorDiffInput, MirrorDiffResult, MirrorManifestEntry } from '../../shared/types';
 import { resolveUploadHandle } from '../files/staging';
 import { log } from '../log';
 import { mirrorManifestPath, mirrorRoot } from '../workspace/paths';
@@ -24,6 +24,13 @@ const MAX_SKIPPED_ENTRIES = 200;
 
 interface MirrorManifest {
   version: 1;
+  /**
+   * Who this manifest is: minted the first time a full diff reads it, kept by
+   * every write. A changes-only diff is only correct against the manifest the
+   * client last diffed with, so it names this, and a lost or replaced manifest
+   * (no epoch, or a new one) answers `resync` instead of a wrong diff.
+   */
+  epoch?: string;
   /** rel → what was last applied, in the CLIENT's size/mtime terms. */
   files: Record<string, { size: number; mtimeMs: number }>;
   /** What the owning device's last scan could not mirror, for the Folders tab. */
@@ -67,7 +74,8 @@ async function readManifest(folderId: string): Promise<MirrorManifest> {
           .filter((s): s is { rel: string; reason: string } => !!s && typeof s.rel === 'string' && typeof s.reason === 'string')
           .slice(0, MAX_SKIPPED_ENTRIES)
       : [];
-    return { version: 1, files, skipped };
+    const epoch = typeof parsed.epoch === 'string' && parsed.epoch ? parsed.epoch : undefined;
+    return { version: 1, ...(epoch ? { epoch } : {}), files, skipped };
   } catch {
     // quiet: absent or unreadable answers the empty manifest, which makes the
     // next diff ask for everything — a full re-upload, never a wrong mirror.
@@ -117,24 +125,54 @@ export function coerceManifestEntries(raw: unknown): MirrorManifestEntry[] {
   return [...byRel.values()];
 }
 
+/** Coerce mirror:diff's raw payload: a changes-only diff when it names an epoch, else the full list. */
+export function coerceDiffRequest(raw: unknown): MirrorDiffInput {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as { files?: unknown; since?: unknown; changed?: unknown; removed?: unknown };
+  if (typeof p.since === 'string' && p.since) {
+    const removed = (Array.isArray(p.removed) ? p.removed : []).map(safeRel).filter((r): r is string => !!r);
+    return { since: p.since, changed: coerceManifestEntries(p.changed), removed };
+  }
+  return { files: coerceManifestEntries(p.files) };
+}
+
 /**
  * What has to move for the mirror to match the device: `want` = new or changed
  * rels the client should upload, `delete` = rels the mirror has that the
  * device no longer does. The caller echoes them back through apply — the diff
- * itself changes nothing.
+ * itself changes nothing, except to mint the manifest's epoch the first time.
+ *
+ * The full form compares the whole scan. The changes-only form compares just
+ * what the client says changed since the round that got `epoch`, which is
+ * exact as long as the manifest is still that one: only this device's applies
+ * write it, and the client counts a rel as unchanged only once it landed.
  */
-export function diffMirror(folderId: string, client: MirrorManifestEntry[]): Promise<MirrorDiffResult> {
+export function diffMirror(folderId: string, request: MirrorDiffInput): Promise<MirrorDiffResult> {
   return enqueue(folderId, async () => {
     const manifest = await readManifest(folderId);
+    if ('since' in request) {
+      if (!manifest.epoch || manifest.epoch !== request.since) return { want: [], delete: [], resync: true };
+      const want = request.changed
+        .filter((e) => {
+          const have = manifest.files[e.rel];
+          return !have || have.size !== e.size || have.mtimeMs !== e.mtimeMs;
+        })
+        .map((e) => e.rel);
+      const remove = request.removed.filter((rel) => rel in manifest.files);
+      return { want, delete: remove, epoch: manifest.epoch };
+    }
+    if (!manifest.epoch) {
+      manifest.epoch = randomUUID();
+      await writeManifest(folderId, manifest);
+    }
     const want: string[] = [];
     const seen = new Set<string>();
-    for (const entry of client) {
+    for (const entry of request.files) {
       seen.add(entry.rel);
       const have = manifest.files[entry.rel];
       if (!have || have.size !== entry.size || have.mtimeMs !== entry.mtimeMs) want.push(entry.rel);
     }
     const remove = Object.keys(manifest.files).filter((rel) => !seen.has(rel));
-    return { want, delete: remove };
+    return { want, delete: remove, epoch: manifest.epoch };
   });
 }
 

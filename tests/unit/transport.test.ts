@@ -13,6 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { RPC_FEATURE_GZIP_BODY } from '../../src/shared/rpc-features';
 import { registerServer } from '../../src/server/ipc';
 import { isUploadHandle, resolveUploadHandle } from '../../src/server/files/staging';
 import { setHeicDecoderForTests } from '../../src/server/pi/heic';
@@ -172,6 +174,26 @@ describe('POST /rpc', () => {
     const list = (await proxy.invoke('mail:list', [])) as { items: { id: string; body: string }[] };
     expect(list.items).toHaveLength(4000);
     expect(list.items[3999]).toEqual({ id: 'm-3999', body: 'ž'.repeat(200) });
+  });
+
+  it('reads a gzipped body, says so on /channels, and caps what it inflates to', async () => {
+    const token = (await clientCredentials(serverUrl, { external: false })).token;
+    const listed = (await (await fetch(`${serverUrl}/channels`, { headers: { authorization: `Bearer ${token}` } })).json()) as { features?: string[] };
+    expect(listed.features).toContain(RPC_FEATURE_GZIP_BODY);
+    const rename = (body: Buffer) =>
+      fetch(`${serverUrl}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${token}` },
+        body: new Uint8Array(body)
+      });
+    const ok = await rename(gzipSync(JSON.stringify({ channel: 'chats:rename', args: ['t1', 'n'.repeat(100_000)] })));
+    expect(await ok.json()).toEqual({ ok: true, result: `t1:${'n'.repeat(100_000)}` });
+    // 30 MB of spaces gzips to ~30 KB: small on the wire, over the cap inflated.
+    const bomb = await rename(gzipSync(Buffer.alloc(30 * 1024 * 1024, ' ')));
+    expect(bomb.status).toBe(413);
+    // And the proxy, having read the feature at start, still round-trips a big argument.
+    const big = { input: 'x'.repeat(200_000) };
+    await expect(proxy.invoke('backend:startTurn', [big])).resolves.toEqual(big);
   });
 
   it('cuts a mail answer to the conversations the write touched, only for a client that asks', async () => {

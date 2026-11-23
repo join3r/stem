@@ -1133,7 +1133,25 @@ export interface MirrorFolderInfo {
 export interface MirrorDiffResult {
   want: string[];
   delete: string[];
+  /**
+   * The server manifest's identity. A server that sends it accepts a changes-
+   * only diff ({ since, changed, removed }) against it on the next round; an old
+   * server never sends it, and must only ever get the full file list.
+   */
+  epoch?: string;
+  /** The changes-only diff named an epoch the server no longer has: send the full list. */
+  resync?: boolean;
 }
+
+/**
+ * mirror:diff's payload. Either the whole scan (`files`), or, once a server has
+ * answered with an `epoch`, only what changed since the round that saw it:
+ * a 90k-file folder is ~12 MB of manifest, and the full list every round kept
+ * a slow uplink busy forever.
+ */
+export type MirrorDiffInput =
+  | { files: MirrorManifestEntry[] }
+  | { since: string; changed: MirrorManifestEntry[]; removed: string[] };
 
 /** One mirror:apply batch: staged handles to land, and rels to remove. */
 export interface MirrorApplyInput {

@@ -12,6 +12,14 @@ Maintainer notes:
   date, tag.
 -->
 
+## 0.8.5 — Unreleased
+
+### Fixed
+
+- **The "can't reach its server" banner** no longer flashes on slow connections while the server
+  is fine.
+- **Big connected folders** sync with far less upload traffic.
+
 ## 0.8.0 — 2026-11-23
 
 ### Added

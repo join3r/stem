@@ -150,6 +150,67 @@ describe('the mirror host, end to end against the real server modules', () => {
     await until(() => readFileSync(join(mirrorRoot(id), 'a.md'), 'utf8') === 'alpha v2', 'the edit to propagate');
   }, 30_000);
 
+  it('after the first round sends only what changed, and the full list again when the manifest is lost', async () => {
+    host.close();
+    const diffs: Record<string, unknown>[] = [];
+    host = createMirrorHost({
+      invoke: (channel, args) => {
+        if (channel === 'mirror:diff') diffs.push(args[1] as Record<string, unknown>);
+        return dispatchLocal(channel, args, { deviceId: macId });
+      },
+      creds: () => ({ url: 'http://unused', token: 'unused' })
+    });
+    writeFileSync(join(CLIENT_DIR, 'a.md'), 'alpha');
+    writeFileSync(join(CLIENT_DIR, 'b.md'), 'beta');
+    await host.addFolder(CLIENT_DIR);
+    const id = folderId();
+    const synced = (): boolean => host.localState()[0]?.phase === 'idle' && diffs.length > 0;
+    await until(() => !!JSON.parse(readFileSync(process.env.STEM_CONNECTED_FOLDERS_STORE!, 'utf8')).folders[0].lastSyncedAt, 'the first sync');
+    expect(diffs[0]).toHaveProperty('files');
+
+    writeFileSync(join(CLIENT_DIR, 'a.md'), 'alpha v2');
+    utimesSync(join(CLIENT_DIR, 'a.md'), new Date(Date.now() + 5_000), new Date(Date.now() + 5_000));
+    rmSync(join(CLIENT_DIR, 'b.md'));
+    const before = diffs.length;
+    await host.refresh();
+    await until(() => readFileSync(join(mirrorRoot(id), 'a.md'), 'utf8') === 'alpha v2' && !existsSync(join(mirrorRoot(id), 'b.md')), 'the changes to land');
+    const delta = diffs.slice(before).find((d) => 'since' in d)!;
+    expect(delta).toMatchObject({ changed: [{ rel: 'a.md' }], removed: ['b.md'] });
+    expect(delta).not.toHaveProperty('files');
+
+    // The server lost its manifest: the changes-only diff is refused and the
+    // same round falls back to the whole list, so the mirror is rebuilt.
+    rmSync(join(root, 'mirrors', `${id}.manifest.json`));
+    const lost = diffs.length;
+    await host.refresh();
+    await until(() => diffs.slice(lost).some((d) => 'files' in d) && synced(), 'the resync');
+    expect(diffs.slice(lost).map((d) => ('since' in d ? 'since' : 'files'))).toEqual(['since', 'files']);
+  }, 30_000);
+
+  it('never sends a changes-only diff to a server that names no epoch', async () => {
+    host.close();
+    const diffs: Record<string, unknown>[] = [];
+    host = createMirrorHost({
+      invoke: async (channel, args) => {
+        if (channel === 'mirror:diff') diffs.push(args[1] as Record<string, unknown>);
+        const answer = await dispatchLocal(channel, args, { deviceId: macId });
+        // An older server: same diff, no epoch.
+        if (channel === 'mirror:diff') delete (answer as { epoch?: string }).epoch;
+        return answer;
+      },
+      creds: () => ({ url: 'http://unused', token: 'unused' })
+    });
+    writeFileSync(join(CLIENT_DIR, 'a.md'), 'alpha');
+    await host.addFolder(CLIENT_DIR);
+    const id = folderId();
+    await until(() => existsSync(join(mirrorRoot(id), 'a.md')), 'the first sync');
+    writeFileSync(join(CLIENT_DIR, 'a.md'), 'alpha v2');
+    utimesSync(join(CLIENT_DIR, 'a.md'), new Date(Date.now() + 5_000), new Date(Date.now() + 5_000));
+    await host.refresh();
+    await until(() => readFileSync(join(mirrorRoot(id), 'a.md'), 'utf8') === 'alpha v2', 'the edit to land');
+    expect(diffs.every((d) => 'files' in d && !('since' in d))).toBe(true);
+  }, 30_000);
+
   it('freezes on a vanished root instead of wiping the mirror', async () => {
     writeFileSync(join(CLIENT_DIR, 'keep.md'), 'precious');
     await host.addFolder(CLIENT_DIR);

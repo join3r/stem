@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { Transform, type Readable } from 'node:stream';
 import { promisify } from 'node:util';
-import { gzip } from 'node:zlib';
+import { createGunzip, gzip } from 'node:zlib';
+import { RPC_FEATURE_GZIP_BODY } from '../../shared/rpc-features';
 import { log } from '../log';
 import { presentedToken, requestOriginProblem, type DeviceRole, type OriginPolicy } from './auth';
 import type { DeviceKind } from '../../shared/types';
@@ -464,9 +465,15 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
       rejectBody(new BodyTooLarge());
       return;
     }
+    // A gzipped body (RPC_FEATURE_GZIP_BODY) is capped twice: the wire bytes by
+    // the declared length above, the inflated bytes here, so a small bomb
+    // cannot expand past the same limit a plain body has.
+    const zipped = /^\s*gzip\s*$/i.test(String(req.headers['content-encoding'] ?? ''));
+    const source: Readable = zipped ? req.pipe(createGunzip()) : req;
+    if (zipped) req.on('error', rejectBody);
     const chunks: Buffer[] = [];
     let size = 0;
-    req.on('data', (chunk: Buffer) => {
+    source.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > limit) {
         rejectBody(new BodyTooLarge());
@@ -475,8 +482,8 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', rejectBody);
+    source.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
+    source.on('error', rejectBody);
   });
 }
 
@@ -778,7 +785,7 @@ export async function startTransportServer(opts: TransportServerOptions): Promis
       sendJson(res, gated.status, { ok: false, error: gated.error });
       return;
     }
-    sendJson(res, 200, { ok: true, result: [...opts.registeredChannels()] });
+    sendJson(res, 200, { ok: true, result: [...opts.registeredChannels()], features: [RPC_FEATURE_GZIP_BODY] });
   }
 
   async function handleEvents(req: IncomingMessage, res: ServerResponse): Promise<void> {
