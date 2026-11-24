@@ -15,7 +15,7 @@
 # See the CONFIG block below for the names.
 #
 # Usage:
-#   scripts/deploy.sh                 # merge 0.8.0, test, ship what changed
+#   scripts/deploy.sh                 # merge this checkout's stream, test, ship what changed
 #   scripts/deploy.sh --dry-run       # show the plan, change nothing
 #   scripts/deploy.sh --only mac,vps  # ship these targets, changed or not
 #   scripts/deploy.sh --skip ios      # never ship these targets
@@ -40,7 +40,9 @@ fi
 : "${RELAY_HOST:?set RELAY_HOST in $ENV_FILE}"
 : "${RELAY_DIR:=/root/services/stem-relay}"
 : "${RELAY_HEALTH_URL:=}"                      # optional, checked after a relay deploy
-: "${DEFAULT_SOURCE:=0.8.0}"
+# DEFAULT_SOURCE: optional. Without it the source is the stream branch of the
+# checkout this script runs from: a DevTool task branch "<stream>--<task>"
+# deploys <stream>, any other branch deploys itself.
 : "${MAC_APP:=/Applications/Stem.app}"
 # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH: optional, passed to ios/scripts/testflight.sh
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/stem-deploy"
@@ -78,7 +80,19 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[[ ${#SOURCES[@]} -eq 0 ]] && SOURCES=("$DEFAULT_SOURCE")
+if [[ ${#SOURCES[@]} -eq 0 ]]; then
+  if [[ -z "${DEFAULT_SOURCE:-}" ]]; then
+    here=$(git -C "$(dirname "$0")" symbolic-ref -q --short HEAD) ||
+      { echo "cannot tell the stream: $(dirname "$0") is on a detached HEAD; pass --source" >&2; exit 2; }
+    stream=${here%%--*}
+    if [[ "$stream" != "$here" ]] && git -C "$(dirname "$0")" rev-parse -q --verify "refs/heads/$stream" >/dev/null; then
+      DEFAULT_SOURCE=$stream
+    else
+      DEFAULT_SOURCE=$here
+    fi
+  fi
+  SOURCES=("$DEFAULT_SOURCE")
+fi
 LAST_SOURCE=${SOURCES[${#SOURCES[@]}-1]}
 
 in_list() { [[ ",$2," == *",$1,"* ]]; }
@@ -118,7 +132,7 @@ PREV=$(g rev-parse HEAD)
 note "VPS:             $(short "$V")"
 note "deploy worktree: $(short "$PREV")"
 for s in "${SOURCES[@]}"; do
-  g rev-parse -q --verify "$s^{commit}" >/dev/null || die "no branch or commit '$s'"
+  g rev-parse -q --verify "$s^{commit}" >/dev/null || die "no branch or commit '$s'$([[ $s == "${DEFAULT_SOURCE:-}" ]] && echo " (DEFAULT_SOURCE in $ENV_FILE; remove it to deploy this checkout's stream)")"
   note "source $s:   $(short "$(g rev-parse "$s")")"
 done
 
