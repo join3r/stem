@@ -4,7 +4,7 @@
 // check that answers without reaching for the network.
 
 import { describe, expect, it } from 'vitest';
-import { createUpdates, electronUpdaterInstance, parseLatestRelease, updateModeFor, type UpdateModeFacts } from '../../src/desktop/updates';
+import { clearStaleShipItState, createUpdates, electronUpdaterInstance, parseLatestRelease, updateModeFor, type UpdateModeFacts } from '../../src/desktop/updates';
 
 describe('parseLatestRelease', () => {
   it('reads the tag out of the redirect, with or without the v', () => {
@@ -93,5 +93,48 @@ describe('electronUpdaterInstance', () => {
   it('accepts a named export too, and refuses a module with neither', () => {
     expect(electronUpdaterInstance({ autoUpdater: updater } as unknown as Mod)).toBe(updater);
     expect(() => electronUpdaterInstance({} as Mod)).toThrow(/no autoUpdater/);
+  });
+});
+
+describe('clearStaleShipItState', () => {
+  type Call = [string, string[]];
+  function fakeRun(opts: { ps?: string; hasState: boolean }) {
+    const calls: Call[] = [];
+    const run = async (cmd: string, args: string[]) => {
+      calls.push([cmd, args]);
+      if (cmd === '/bin/ps') return { stdout: opts.ps ?? '/sbin/launchd\n' };
+      if (args[1] === 'read' && !opts.hasState) throw new Error('Domain com.join3r.stem.ShipIt does not exist');
+      return { stdout: '' };
+    };
+    return { run, calls };
+  }
+
+  it('deletes a leftover resume record when ShipIt is idle', async () => {
+    const { run, calls } = fakeRun({ hasState: true });
+    expect(await clearStaleShipItState(run)).toBe('cleared');
+    expect(calls.at(-1)).toEqual(['/usr/bin/defaults', ['-currentHost', 'delete', 'com.join3r.stem.ShipIt']]);
+  });
+
+  it('does nothing when there is no record', async () => {
+    const { run, calls } = fakeRun({ hasState: false });
+    expect(await clearStaleShipItState(run)).toBe('clean');
+    expect(calls.some(([, args]) => args.includes('delete'))).toBe(false);
+  });
+
+  it("leaves a running ShipIt's state alone", async () => {
+    const { run, calls } = fakeRun({
+      hasState: true,
+      ps: '/Applications/Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt com.join3r.stem.ShipIt /x\n'
+    });
+    expect(await clearStaleShipItState(run)).toBe('busy');
+    expect(calls).toHaveLength(1);
+  });
+
+  it("ignores another app's ShipIt", async () => {
+    const { run } = fakeRun({
+      hasState: true,
+      ps: '/Applications/Slack.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt com.tinyspeck.slackmacgap.ShipIt\n'
+    });
+    expect(await clearStaleShipItState(run)).toBe('cleared');
   });
 });
