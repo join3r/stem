@@ -82,7 +82,7 @@ export function DeepCheckCard({
           <em>
             {current.running
               ? `${current.total ? `${current.done ?? 0} of ${current.total} groups read. ` : ''}You can leave — the findings arrive as a mail.`
-              : 'Reads every fact with where it came from, fixes what it can prove, and mails you questions about the rest. Takes a few minutes.'}
+              : 'Reads every fact and its source, fixes what it can prove, and mails you questions about the rest. Takes a few minutes.'}
           </em>
         </span>
       </div>

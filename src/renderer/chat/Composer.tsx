@@ -637,8 +637,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onClick={() => onToggleWebSearch(!webSearch)}
             title={
               webSearch
-                ? 'Web search on — Stem may search the live web, with citations'
-                : 'Web search off — Stem answers from what it already knows'
+                ? 'Web search on: may search the live web, with citations'
+                : 'Web search off: answers from what it already knows'
             }
           >
             <Globe size={13} />
@@ -650,7 +650,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             type="button"
             className={noteMode ? 'active' : ''}
             onClick={toggleNoteMode}
-            title="Save a note to memory — or type /note or //"
+            title="Save a note to memory"
           >
             <NotebookPen size={13} />
             <span className="ctl-label">Note</span>
@@ -669,7 +669,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title={
                 recordingHere
                   ? 'Stop recording and write the skill (⌃⌥R)'
-                  : 'Show Stem a task on your Mac — it writes the skill (/record, ⌃⌥R)'
+                  : 'Show Stem a task on your Mac to make a skill (/record, ⌃⌥R)'
               }
             >
               <span className="record-dot" aria-hidden="true" />
@@ -721,13 +721,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         {practicing && !noteMode && (
           <div className="composer-attachments">
-            <span className="attachment-chip record-practice-chip" title="This message starts a practice run of the draft skill">
+            <span className="attachment-chip record-practice-chip" title="Sending starts a practice run">
               <span className="record-dot" aria-hidden="true" />
               <span className="attachment-name">Practicing {practicing.name}</span>
               <button
                 type="button"
                 className="attachment-remove"
-                title="Send as an ordinary message"
+                title="Send normally"
                 onClick={() => threadId && dropPractice(threadId)}
               >
                 <X size={13} />
@@ -792,7 +792,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <span className={`note-flash${recordError ? '' : ' ok'}`} role="status" aria-live="polite">
               {recordError ??
                 (recorder.state.phase === 'authoring'
-                  ? 'Writing the skill from your recording…'
+                  ? 'Writing the skill…'
                   : recorder.state.phase === 'paused'
                     ? 'Recording paused'
                     : `Recording · ${recorder.state.steps} step${recorder.state.steps === 1 ? '' : 's'}${recorder.state.lastStep ? ` · ${recorder.state.lastStep}` : ''}`)}

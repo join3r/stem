@@ -35,111 +35,111 @@ export const TIPS: Tip[] = [
   {
     id: 'hint-mode',
     keys: IS_MAC ? '⌘' : 'Ctrl',
-    text: 'Hold the modifier key for a moment and every shortcut on screen labels itself.',
+    text: 'Hold this key to label every shortcut on screen.',
     // Nothing to reveal in a window where no shortcut is bound.
     when: (c) => c.bound
   },
   {
     id: 'ask-about-stem',
-    text: 'Ask how any part of Stem works — the assistant reads Stem’s own guide and answers from it.'
+    text: 'Ask how any part of Stem works; it reads its own guide.'
   },
   {
     id: 'note',
-    text: 'Start a message with // to file it straight into memory as a note — no reply, no turn.'
+    text: 'Start a message with // to save a note to memory, with no reply.'
   },
   {
     id: 'memory-facts',
-    text: 'Stem learns durable details from ordinary chats and reuses them later; Memory lists every one for you to edit.'
+    text: 'Stem learns details from your chats. Edit them under Memory.'
   },
   {
     id: 'memory-recall',
-    text: 'Ask what you decided weeks ago and Stem finds it in earlier chats rather than asking you to repeat it.'
+    text: 'Ask what you decided weeks ago; Stem finds it in earlier chats.'
   },
   {
     id: 'learn',
-    text: 'When a chat does something you will need again, send /learn to save how it was done as a reusable skill.',
+    text: 'Send /learn to save what a chat did as a reusable skill.',
     // Quick Chat wires neither /learn nor the shortcut provider.
     when: (c) => c.bound
   },
   {
     id: 'skills',
-    text: 'A skill records a procedure that worked so Stem repeats it the same way — they live under Tools.'
+    text: 'Skills, under Tools, let Stem repeat what worked.'
   },
   {
     id: 'scheduled-tasks',
-    text: 'Ask for something every Monday and it becomes a recurring task, reporting back into that chat.'
+    text: 'Ask for a weekly job and it becomes a task that reports to the Inbox.'
   },
   {
     id: 'connected-folders',
-    text: 'Connect a folder of notes and Stem reads it where it already lives — nothing is copied in.'
+    text: 'Connect a folder and Stem reads it in place, without copying.'
   },
   {
     id: 'mcp-servers',
-    text: 'MCP servers under Tools give Stem real actions in your other apps: mail, calendar, issues, dashboards.'
+    text: 'MCP servers under Tools let Stem act in apps like mail, calendar and issues.'
   },
   {
     id: 'mcp-elsewhere',
-    text: 'A tool that only works on your own computer can still run there while Stem lives on a server — Tools says where each runs.',
+    text: 'Tools that need your computer can run there while Stem runs on a server.',
     // Only a real choice once there is more than one machine; on an ordinary
     // install the tip below is the truthful version of the same capability.
     when: (c) => c.remote
   },
   {
     id: 'mcp-on-a-server',
-    text: 'Stem can move to a server and answer from your phone, with the tools that need your own computer still running on it.',
+    text: 'Run Stem on a server to use it from your phone; local tools still run here.',
     when: (c) => !c.remote
   },
   {
     id: 'commands-on-this-computer',
-    text: 'The assistant can run commands on this computer too, once Settings → Features → Commands allows it here.',
+    text: 'Settings → Features → Commands lets the assistant run commands on this computer.',
     // The switch it points at only exists when the server is elsewhere.
     when: (c) => c.remote
   },
   {
     id: 'quick-chat',
-    text: 'Quick Chat answers over the top of whatever app you are working in, then gets out of the way.'
+    text: 'Quick Chat opens over any app, then gets out of the way.'
   },
   {
     id: 'drop-files',
-    text: 'Drop a file on This chat to use it once, or on Files to keep it available in every chat.'
+    text: 'Drop a file on This chat to use it once, or on Files to keep it.'
   },
   {
     id: 'search',
-    text: 'The search box above the chat list looks through titles and message text across every conversation.'
+    text: 'Search above the chat list covers titles and messages.'
   },
   {
     id: 'message-actions',
-    text: 'Hover any message to retry it, edit and run it again, or fork the conversation from that point.'
+    text: 'Hover a message to retry, edit or fork from there.'
   },
   {
     id: 'snooze',
-    text: 'Snooze a chat from its hover actions and it stays out of the way until the time you picked.'
+    text: 'Snooze a chat to hide it until a time you pick.'
   },
   {
     id: 'archive',
-    text: 'Right-click a chat and archive it to clear it out of the list without deleting anything — it waits under Archived at the bottom.'
+    text: 'Right-click a chat to archive it; it stays under Archived.'
   },
   {
     id: 'unread',
-    text: 'Right-click a chat and mark it unread when you want the Inbox to hand it back later.'
+    text: 'Right-click a chat to mark it unread for later.'
   },
   {
     id: 'context-meter',
-    text: 'The meter in the composer row shows how full the conversation is.',
+    text: 'The composer’s meter shows how full the chat is.',
     // The composer is too narrow for the meter in Quick Chat, so it isn't there.
     when: (c) => c.bound
   },
   {
     id: 'standing-instructions',
-    text: 'Standing instructions in Settings apply to every chat and to Quick Chat, so you say it once.'
+    text: 'Standing instructions in Settings apply to every chat.'
   },
   {
     id: 'backups',
-    text: 'Settings packs everything Stem knows into one archive — the same file backs Stem up and moves it to a new computer.'
+    text: 'Settings can pack all of Stem into one file to back it up or move it.'
   },
   {
     id: 'rich-replies',
-    text: 'Replies can carry live charts, quizzes and forms — ask for one and it renders inline.',
+    text: 'Replies can include live charts, quizzes and forms. Just ask.',
     when: (c) => c.format === 'mdx'
   }
 ];

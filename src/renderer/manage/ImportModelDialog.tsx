@@ -77,12 +77,12 @@ const SCORING_MODES: { id: CustomRerankModel['scoring']; label: string; hint: st
   {
     id: 'classifier',
     label: 'Classifier',
-    hint: 'A cross-encoder with a scoring head — the usual reranker (BGE, mxbai, jina).'
+    hint: 'Reads your message and a fact together and scores the match. The usual kind (BGE, mxbai, jina).'
   },
   {
     id: 'causal-yes-no',
     label: 'Yes / no',
-    hint: 'A chat model asked whether the document answers the query (Qwen3-Reranker and kin).'
+    hint: 'A chat model answers yes or no: does this fact help with the message? (Qwen3-Reranker and similar)'
   }
 ];
 
@@ -158,7 +158,7 @@ export function ImportModelDialog({
     const min = Number(minRelevant);
     const gate = Number(factGate);
     if (!Number.isFinite(min) || !Number.isFinite(gate)) {
-      setError('Both score floors have to be numbers — they are raw logits, so negatives are normal.');
+      setError('Both score floors must be numbers (raw scores, so negatives are normal).');
       return null;
     }
     return {
@@ -270,8 +270,7 @@ export function ImportModelDialog({
               </>
             )}
             <p className="muted">
-              The model card says which of these it wants. Getting it wrong doesn’t fail — searches
-              just quietly find less — so it is worth a look.
+              Check the model card: a wrong choice shows no error, searches just find less.
             </p>
           </div>
         ) : (
@@ -306,9 +305,8 @@ export function ImportModelDialog({
                   onChange={(e) => setInstruct(e.target.value)}
                 />
                 <p className="muted">
-                  Prefilled with the line Stem’s own Qwen3 reranker uses. Rewording it re-poses the
-                  question the yes/no scores answer, which moves their scale — so change it and the
-                  two floors below stop matching.
+                  The line Stem’s Qwen3 reranker uses. Changing it shifts the scores, so the floors
+                  below stop matching.
                 </p>
               </div>
             )}
@@ -340,11 +338,10 @@ export function ImportModelDialog({
                 />
               </label>
               <p className="muted">
-                Raw logits, not percentages — negative numbers are normal. These are the floors
-                Stem measured for its own {scoring === 'causal-yes-no' ? 'Qwen3' : 'BGE'} reranker
-                and are <strong>unmeasured for this model</strong>: they are a starting point, not a
-                calibration. To get real ones, run <code>npm run eval:skill-retrieval</code> against
-                this model.
+                Raw scores, not percentages, so negatives are normal. Copied from Stem’s{' '}
+                {scoring === 'causal-yes-no' ? 'Qwen3' : 'BGE'} reranker and{' '}
+                <strong>unmeasured for this model</strong>. To measure, run{' '}
+                <code>npm run eval:skill-retrieval</code> against it.
               </p>
             </div>
           </>

@@ -23,7 +23,7 @@ test('opening Settings focuses the search, and a result jumps to its row', async
 test('a match in the ⓘ text opens the closed group the row is in', async ({ mainWindow: win }) => {
   await win.getByRole('button', { name: 'Settings', exact: true }).click();
   const field = win.getByRole('textbox', { name: 'Search settings' });
-  await field.fill('biggest saving');
+  await field.fill('saves the most');
   await expect(win.locator('.set-search-results .grp-head', { hasText: 'In explanations' })).toBeVisible();
   const hit = win.locator('.set-search-hit', { hasText: 'Quick tasks' }).first();
   await expect(hit.locator('.hit-place')).toHaveText('Models › Model roles › Quick tasks');

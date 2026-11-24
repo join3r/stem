@@ -20,7 +20,7 @@ const COMMANDS: readonly SlashCommand[] = [
   { name: 'note', args: '<text>', description: 'Save a note to memory' },
   { name: 'learn', args: '[focus]', description: 'Save a skill from this chat' },
   { name: 'compact', args: '[focus]', description: 'Condense this chat’s history to free up context' },
-  { name: 'record', args: '', description: 'Show Stem a task on your Mac; it writes the skill' }
+  { name: 'record', args: '', description: 'Show Stem a task on your Mac to make a skill' }
 ];
 
 /**

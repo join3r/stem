@@ -47,7 +47,7 @@ import { createServerProxy, type ServerProxy } from './proxy';
 import { clientCredentials, resolveServerUrl } from './server-endpoint';
 import { readClientSettings, seedReleaseNotesMarker } from './settings';
 import { applyZoom, installZoom } from './zoom';
-import { currentThemeState, resolveWindowBackground, watchThemes } from './themes';
+import { currentThemeState, nativeThemeSource, resolveWindowBackground, watchThemes } from './themes';
 import { createUpdates } from './updates';
 import { createQuickChat } from './quickchat';
 import { loadRenderer, PRELOAD_SCRIPT } from './renderer-assets';
@@ -215,6 +215,12 @@ let themeState: ThemeState = {
   translucent: false,
   custom: null
 };
+/** Native materials follow the chosen theme; assigning only on change keeps
+ *  nativeTheme's 'updated' event from echoing back into themeChanged. */
+function applyNativeTheme(state: ThemeState): void {
+  const source = nativeThemeSource(state);
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+}
 /** True once the persistent windows exist — see the second-instance handler. */
 let windowsReady = false;
 
@@ -524,6 +530,7 @@ app.whenReady().then(async () => {
   // The stored theme, before any window is created — it decides the chrome color
   // every window is born with.
   themeState = await currentThemeState();
+  applyNativeTheme(themeState);
 
   // Embedded by default: the server runs in this process, on its own loopback
   // socket, and we are its first client. An address from STEM_SERVER_URL or from
@@ -736,6 +743,7 @@ app.whenReady().then(async () => {
   const themeChanged = (state: ThemeState): void => {
     if (state.translucent !== themeState.translucent) applyWindowStyle(mainWindow, state);
     themeState = state;
+    applyNativeTheme(state);
     sendToMain('client:themeChanged', state);
     quickChat.sendToOverlay('client:themeChanged', state);
     quickChat.sendToHud('client:themeChanged', state);

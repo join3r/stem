@@ -72,10 +72,13 @@ function renderAccelerator(accel: string): ReactNode {
 
 export function ShortcutRecorder({
   value,
-  onChange
+  onChange,
+  label
 }: {
   value: string | null;
   onChange: (accel: string | null) => void;
+  /** What the shortcut does, so two recorders on one page have distinct names. */
+  label?: string;
 }) {
   const [recording, setRecording] = useState(false);
 
@@ -102,6 +105,7 @@ export function ShortcutRecorder({
   return (
     <button
       className={`recorder${recording ? ' recording' : ''}`}
+      aria-label={label ? `${label}: ${recording ? 'press keys' : value ? `shortcut ${value}` : 'click to record a shortcut'}` : undefined}
       onClick={() => setRecording(true)}
       onBlur={() => setRecording(false)}
       onKeyDown={recording ? onKeyDown : undefined}

@@ -102,7 +102,7 @@ export function PersonToField({
             </>
           ) : current?.state === 'unreachable' ? (
             <>
-              Not on Stem yet. Your mail waits here, and Stem tells you when it can reach them.
+              Not on Stem yet. Mail waits; you’ll hear when they join.
               {invited === address ? (
                 <span className="muted"> Invite sent.</span>
               ) : (
@@ -114,7 +114,7 @@ export function PersonToField({
           ) : current?.state === 'self' ? (
             <>That’s your own address.</>
           ) : current?.state === 'blocked' ? (
-            <>You blocked them. Unblock them in Settings → Features first.</>
+            <>Blocked. Unblock in Settings → Features.</>
           ) : current?.state === 'refused' ? (
             <>{current.reason}</>
           ) : null}

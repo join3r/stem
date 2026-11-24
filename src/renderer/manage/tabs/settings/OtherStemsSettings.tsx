@@ -126,10 +126,9 @@ export function OtherStemsSection() {
             <>
               Other Stems write to you at it, and your shared links show it{' '}
               <InfoTip label="About your email address">
-                We email a code to prove the address is yours. Mail between Stems is end-to-end encrypted: the relay
-                carrying it can't read it. Mail from others reaches you first; your agents only see what you release,
-                and nothing is sent without you. Public links you share carry this address, so every link traces back
-                to a real person.
+                We email a code to prove the address is yours. Mail between Stems is end-to-end encrypted; the relay
+                can’t read it. Mail from others comes to you first: agents see only what you release, and nothing is
+                sent without you. Public links you share carry this address.
               </InfoTip>
             </>
           }
@@ -238,8 +237,8 @@ export function OtherStemsSection() {
                       !c.verifiedByUser
                         ? 'Auto-draft needs a key you checked with them in person (the shield)'
                         : c.autoDraft
-                          ? 'Auto-draft is on: their mail is read by your agents at once and a draft waits for you. Click to turn off.'
-                          : 'Auto-draft: when they write, your agents read it and draft a reply for you to send'
+                          ? 'Auto-draft on: your agents draft replies to their mail for you. Click to turn off.'
+                          : 'Auto-draft: your agents draft replies for you to send'
                     }
                     aria-label={`Auto-draft for ${c.address}`}
                     onClick={() => void run(() => window.stem.interStemSetContact(c.address, { autoDraft: !c.autoDraft }))}
@@ -277,7 +276,7 @@ export function OtherStemsSection() {
                     <button
                       className="icon-action sm"
                       disabled={busy}
-                      title="What Stem learned from mail with them (used only when you write with them) — forget it"
+                      title="Forget what Stem learned from mail with them (used only in mail with them)"
                       aria-label={`Forget what Stem learned from ${c.address}`}
                       onClick={() =>
                         void run(async () => setForgetting({ address: c.address, facts: (await window.stem.interStemContactMemory(c.address)).facts }))
@@ -289,7 +288,7 @@ export function OtherStemsSection() {
                   <button
                     className="icon-action sm"
                     disabled={busy}
-                    title="Block — their mail is dropped and they aren't told"
+                    title="Block: their mail is dropped silently"
                     aria-label={`Block ${c.address}`}
                     onClick={() => void run(() => window.stem.interStemContact('block', c.address))}
                   >

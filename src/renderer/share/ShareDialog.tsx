@@ -193,7 +193,7 @@ export function ShareDialog({
         {link ? (
           <>
             {revoked ? (
-              <p className="muted">The link no longer opens. Anyone who already saved the page keeps their copy.</p>
+              <p className="muted">The link no longer opens. Saved copies remain.</p>
             ) : (
               <>
                 <div className="share-link-row">
@@ -201,18 +201,18 @@ export function ShareDialog({
                   <button className="icon-action" title={copied ? 'Copied' : 'Copy link'} aria-label="Copy link" onClick={() => void copy()}>
                     {copied ? <Check size={14} /> : <Copy size={14} />}
                   </button>
-                  <a className="icon-action" href={link.url} target="_blank" rel="noreferrer" title="Open in the browser" aria-label="Open in the browser">
+                  <a className="icon-action" href={link.url} target="_blank" rel="noreferrer" title="Open in browser" aria-label="Open in browser">
                     <ExternalLink size={14} />
                   </a>
                 </div>
                 <p className="muted">
                   Works until {new Date(link.expiresAt).toLocaleDateString(undefined, { dateStyle: 'long' })}.{' '}
                   {link.recipients?.length
-                    ? `Send the link to ${link.recipients.join(', ')} yourself. To open it, they enter a code that Stem mails to their address, so a forwarded link shows nothing. Stem tells you when each of them opens it.`
-                    : 'The content is encrypted; the key is the part after # in the link, so only people you give the link to can read it.'}{' '}
-                  Later messages are not added. Manage your links in Settings → Features.
+                    ? `Send it to ${link.recipients.join(', ')} yourself. Each opens it with a code mailed to them, so a forwarded link shows nothing. Stem tells you when each person first opens it.`
+                    : 'Encrypted; only someone with the full link can read it.'}{' '}
+                  Later messages aren’t added. Manage links in Settings → Features.
                   {link.size >= 2 << 20 &&
-                    ` At ${sizeLabel(link.size)}, the page takes a few seconds to open on a slow connection.`}
+                    ` At ${sizeLabel(link.size)}, it opens slowly on a slow connection.`}
                 </p>
               </>
             )}
@@ -294,10 +294,10 @@ export function ShareDialog({
                   {recipients.bad.length > 0 ? (
                     <p className="task-failed">Not an email address: {recipients.bad.join(', ')}</p>
                   ) : recipients.ok.length > SHARE_MAX_RECIPIENTS ? (
-                    <p className="task-failed">A link can name at most {SHARE_MAX_RECIPIENTS} people.</p>
+                    <p className="task-failed">At most {SHARE_MAX_RECIPIENTS} people.</p>
                   ) : (
                     <p className="muted share-note">
-                      To open the link, a person enters a code that Stem mails to their address. You send the link yourself.
+                      They open it with a code mailed to them. You send the link; Stem tells you when each person first opens it.
                     </p>
                   )}
                 </>
@@ -340,7 +340,7 @@ export function ShareDialog({
             <div className="share-card-edit">
               <label className="share-card-toggle">
                 <input type="checkbox" checked={cardOn} onChange={(e) => setCardOn(e.target.checked)} />
-                Show a preview when the link is pasted in a chat app
+                Show a link preview in chat apps
               </label>
               {cardOn && (
                 <>
@@ -365,17 +365,16 @@ export function ShareDialog({
                     <span className="share-card-site">share.heystem.app</span>
                   </div>
                   <p className="muted share-note">
-                    Unlike the page, this preview is not encrypted: the share server and anyone the link reaches can read
-                    it. Search engines are told not to index any of it.
+                    Not encrypted: the share server and anyone with the link can read it.
                   </p>
                 </>
               )}
             </div>
 
             <p className="muted share-note">
-              Tool steps, memory cards and in-app links are left out.{' '}
-              {locked ? 'Only the people above can read what you see here' : 'Anyone with the link can read what you see above'}
-              {status?.address ? `; it is published under ${status.address}` : ''}.
+              Tool steps and memory cards are left out.{' '}
+              {locked ? 'Only the people above can read this' : 'Anyone with the link can read this'}
+              {status?.address ? `, published under ${status.address}` : ''}.
               {preview ? ` ${sizeLabel(preview.bytes)}.` : ''}
             </p>
             {error && <p className="task-failed">{error}</p>}

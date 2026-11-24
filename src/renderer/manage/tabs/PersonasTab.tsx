@@ -172,7 +172,7 @@ const NOTES_COPY = {
     heading: 'Memory',
     titleLabel: 'Note title',
     bodyLabel: 'Note body',
-    titlePlaceholder: 'Title (optional — the body’s first line otherwise)',
+    titlePlaceholder: 'Title (optional)',
     bodyPlaceholder: 'The lesson this persona should keep.',
     add: 'Add note',
     save: 'Save note',
@@ -183,8 +183,8 @@ const NOTES_COPY = {
     heading: 'Standing answers',
     titleLabel: 'When the coding agent asks',
     bodyLabel: 'Answer',
-    titlePlaceholder: 'When the agent asks… (e.g. “Should I deploy this now?”)',
-    bodyPlaceholder: 'The answer the persona should give on your behalf.',
+    titlePlaceholder: 'e.g. “Should I deploy now?”',
+    bodyPlaceholder: 'The answer to give for you',
     add: 'Add answer',
     save: 'Save answer',
     remove: 'Delete this answer',
@@ -273,18 +273,15 @@ function PersonaNotes({ personaId, kind }: { personaId: string; kind: keyof type
         {copy.heading} ({notes ? notes.length : '…'}){' '}
         {kind === 'memory' ? (
           <InfoTip label="About persona memory">
-            Lessons this persona keeps from its past work. It learns automatically after each mail
-            it handles and can save notes itself; everything here is injected as its note index on
-            every delivery. Tidy up asks the memory model to merge overlapping notes and drop the
-            ones that are advice rather than knowledge; it also runs by itself every dozen lessons.
+            Lessons this persona learns from its work, added after each mail. With each new mail it
+            sees the titles list and opens relevant notes. Tidy up
+            merges overlaps and drops advice that isn’t knowledge; it also runs every dozen lessons.
           </InfoTip>
         ) : (
           <InfoTip label="About standing answers">
-            Questions the coding agent tends to ask, with the answer this persona may give on your
-            behalf instead of mailing you. Every time you answer such a question in a mail reply,
-            the pair is saved here automatically; you can also add answers yourself. The persona
-            asks you whenever nothing here settles the question. Knowledge about the project
-            itself belongs in the repository (CLAUDE.md) where the agent reads it.
+            Answers this persona may give the coding agent for you instead of mailing you. Your
+            mail replies to its questions are saved here, and you can add your own. Anything not
+            covered still comes to you. Project knowledge belongs in the repo (CLAUDE.md).
           </InfoTip>
         )}
         {copy.tidy && (notes?.length ?? 0) >= 3 && (
@@ -680,7 +677,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
       return (
         <ServerFolderPicker
           title="Choose the agent’s working directory"
-          hint="The coding agent runs on Stem’s server, so this browses the server’s folders — pick where it should work, or paste a path the server knows."
+          hint="Pick or paste a folder on Stem’s server, where the agent runs."
           confirmLabel="Use this folder"
           onConnect={(path) => {
             setDraft({ ...target, harness: { ...harness, cwd: path } });
@@ -749,7 +746,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                   value={p.prompt}
                   onChange={(e) => setDraft({ ...p, prompt: e.target.value })}
                   rows={7}
-                  placeholder="What this persona is and how it should behave. Appended to the base system prompt."
+                  placeholder="Its role and how it should behave"
                 />
               </Field>
               <Field label="Model">
@@ -779,8 +776,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
               </Field>
               {p.computer && !modelSeesImages(p, models) && (
                 <div className="persona-warn" role="status">
-                  This persona’s model cannot see images. Computer control works from screenshots, so
-                  pick a model that accepts image input.
+                  This model can’t see screenshots; pick one that accepts images.
                 </div>
               )}
             </>
@@ -866,7 +862,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                         aria-label="Working directory for the coding agent"
                         value={p.harness.cwd}
                         onChange={(e) => setDraft({ ...p, harness: { ...p.harness!, cwd: e.target.value } })}
-                        placeholder="Its working directory (absolute path)"
+                        placeholder="Absolute folder path"
                       />
                       <button
                         type="button"
@@ -877,7 +873,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                           nativeBrowse(p.harness)
                             ? 'Choose a folder on this computer'
                             : p.harness.device
-                              ? 'Another computer’s folders can’t be browsed from here — type the path as that computer sees it.'
+                              ? 'Can’t browse another computer; type its path.'
                               : 'Browse the server’s folders'
                         }
                         aria-label="Browse for a working directory"
@@ -897,8 +893,9 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                       title="Approves its own actions"
                       hint={
                         <>
-                          Claude Code’s own classifier judges each step instead of Stem, so routine work never
-                          waits on an approval card.
+                          Claude Code’s own checker approves each step instead of Stem, so work doesn’t wait for
+                          you. Stem’s approval cards and read-only folder guard don’t apply then. If Claude
+                          refuses Auto (some models do), Stem’s cards are used.
                         </>
                       }
                       on={p.harness.autoMode === true}
@@ -1002,8 +999,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                   )}
                   {p.computer && !modelSeesImages(p, models) && (
                     <div className="persona-warn" role="status">
-                      This persona’s model cannot see images. Computer control works from screenshots,
-                      so pick a model that accepts image input (Role tab).
+                      This model can’t see screenshots; pick one that accepts images (Role tab).
                     </div>
                   )}
                 </>
@@ -1016,8 +1012,8 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                 title={p.harness ? 'Standing answers' : 'Private memory'}
                 hint={
                   p.harness
-                    ? 'Your answers to the coding agent’s recurring questions, so it can answer them for you next time.'
-                    : 'Notes it saves from its work and reads on every mail. Off for a fresh outside view.'
+                    ? 'Your answers to the agent’s repeat questions, given for you next time.'
+                    : 'Notes from its work, read on every mail. Off for a fresh view.'
                 }
                 on={p.memory !== false}
                 onChange={(on) => setDraft({ ...p, memory: on ? undefined : false })}
@@ -1029,31 +1025,31 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
               )}
               <ToggleRow
                 title="Sees your memory"
-                hint="Your facts, past chats and indexed folders. Off for a reviewer that should read cold."
+                hint="Your facts, past chats and indexed folders. Off for an unbiased reviewer."
                 on={p.recall !== false}
                 onChange={(on) => setDraft({ ...p, recall: on ? undefined : false })}
               />
               <ToggleRow
                 title="Open to chats"
-                hint="Offered in the chat composer on your other devices (the phone app)."
+                hint="Shown in the chat composer on your phone and other devices."
                 on={p.clients === true}
                 onChange={(on) => setDraft({ ...p, clients: on || undefined })}
               />
               <ToggleRow
                 title="Can start helpers"
-                hint="Starts named copies of your other personas for parts of a job. They keep no memory."
+                hint="Starts copies of other personas for parts of a job. Copies keep no memory."
                 on={p.canSpawn === true}
                 onChange={(on) => setDraft({ ...p, canSpawn: on || undefined })}
               />
               <ToggleRow
                 title="Adds personas without asking"
-                hint="Brings any persona into a conversation it leads, including ones that work on your computer."
+                hint="Brings any persona into its conversations, even ones that act on your computer."
                 on={p.addsPersonas === true}
                 onChange={(on) => setDraft({ ...p, addsPersonas: on || undefined })}
               />
               <ToggleRow
                 title="Uses every MCP server"
-                hint="Off: pick which ones. The rest are hidden from it entirely. Helpers inherit the list."
+                hint="Off: pick which ones. The rest are hidden. Helpers get the same list."
                 on={p.mcpServers === undefined}
                 onChange={(on) => setDraft({ ...p, mcpServers: on ? undefined : [] })}
               />
@@ -1098,7 +1094,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                       </label>
                     ))}
                   {mcpServers.length === 0 && (p.mcpServers ?? []).length === 0 && (
-                    <div className="persona-mcp-note">No MCP servers are configured yet.</div>
+                    <div className="persona-mcp-note">No MCP servers yet.</div>
                   )}
                 </div>
               )}
@@ -1106,14 +1102,13 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
                 <span>
                   <strong>Send budget</strong>
                   <em>
-                    Mails it may start between your sends. Its reply to whoever mailed it is always allowed.
-                    Blank = unlimited.
+                    Mails it may start between yours; replies always allowed. Blank = unlimited.
                   </em>
                 </span>
                 <input
                   type="number"
                   className="vfield ld-num"
-                  aria-label="Send budget per wave"
+                  aria-label="Send budget: mails it may start between yours"
                   min={1}
                   max={100}
                   value={p.sendBudget ?? ''}
@@ -1151,9 +1146,8 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
               Beta
             </span>{' '}
             <InfoTip label="About personas">
-              Named configurations you can address mail to: a role prompt, and optionally a pinned model,
-              a coding agent with its own working directory, or a computer to control. Duplicate one to
-              make a variant.
+              Named helpers you can mail. Each has a role prompt and can have its own model, a coding
+              agent in a folder, or a computer to control.
             </InfoTip>
           </>
         }
@@ -1179,7 +1173,7 @@ export function PersonasTab({ models }: { models: ModelSummary[] }) {
             icon: <Monitor size={12} />,
             tone: 'warn',
             label: 'Computer control',
-            hint: 'Uses the screen of a Mac or Windows PC, or the browser on a Mac, Windows or Linux computer',
+            hint: 'Uses a computer’s screen or browser',
             onPick: () => add(undefined, 'computer')
           }
         ]}

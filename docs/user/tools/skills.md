@@ -11,19 +11,17 @@ Examples only. These skills are not bundled with Stem.
 | `monthly-invoice-report` | Reconcile invoice data; total the month; flag missing or overdue invoices |
 | `standup-meeting-report` | Turn standup notes into completed work, next steps, owners, and blockers |
 
-Skills are reusable procedures: when to use a workflow, its steps, and how to verify
-the result. Not memories. They provide no accounts, tools, or permissions by
-themselves.
+Skills let Stem repeat work that went well: when to use a workflow, its steps, and how
+to check the result. They are not memories, and they grant no accounts, tools or
+permissions.
 
-A skill can also hold how you want a recurring job done for you. Tell Stem "sign my
-email drafts as Stem, on behalf of me" or "write to my doctors formally, from my Gmail
-address", and it saves that in a skill for drafting your mail rather than in your
-custom instructions. Every chat and scheduled task that drafts mail then follows it,
-and later corrections update the same skill. Stem also proposes one on its own after
-it drafts a message for you, under the **Saving skills** setting. When Memory learns
-how you want a kind of work done ("always put the invoice number in the subject"),
-Stem folds that into the skill for that work too; a mere taste or a one-off stays a
-fact.
+A skill can also hold how you want a recurring job done. Tell Stem "sign my email drafts
+as Stem, on behalf of me" and it saves that in the skill for drafting your mail, so every
+chat and scheduled task that drafts mail follows it. Later corrections update the same
+skill. Stem may also propose one after drafting a message for you, under the **Saving
+skills** setting. When Memory learns how you want a kind of work done ("always put the
+invoice number in the subject"), Stem folds it into that skill; a taste or a one-off stays
+a fact.
 
 Open **Tools → Skills**.
 

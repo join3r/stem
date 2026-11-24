@@ -39,14 +39,14 @@ const SETUP_BROWSERS = IS_MAC
  */
 const GNOME_SETUP: Record<LinuxComputerSetupState, { ok?: true; text: string; action?: string }> = {
   ready: { ok: true, text: 'Running' },
-  'not-installed': { text: 'Stem needs its GNOME Shell extension to see the screen and use the mouse and keyboard.', action: 'Install' },
-  relogin: { text: 'Installed. GNOME loads a new extension when you log in: log out and back in to finish.', action: 'Re-check' },
+  'not-installed': { text: 'Needed to see the screen and use the mouse and keyboard.', action: 'Install' },
+  relogin: { text: 'Installed. Log out and back in so GNOME loads it.', action: 'Re-check' },
   disabled: { text: 'Turned off in GNOME’s Extensions app.', action: 'Turn on' },
-  'extensions-off': { text: 'GNOME has all user extensions turned off. Turn them on in the Extensions app, then re-check.', action: 'Re-check' },
+  'extensions-off': { text: 'Turn on user extensions in GNOME’s Extensions app, then re-check.', action: 'Re-check' },
   error: { text: 'GNOME could not load it.', action: 'Reinstall' },
-  'not-gnome': { text: 'Computer control on Linux needs GNOME Shell; this desktop isn’t supported yet.' },
-  'not-wayland': { text: 'Computer control on Linux needs a GNOME Wayland session.' },
-  'no-gjs': { text: 'Computer control on Linux needs GNOME Shell (its gjs runtime wasn’t found).' }
+  'not-gnome': { text: 'Needs GNOME Shell; this desktop isn’t supported yet.' },
+  'not-wayland': { text: 'Needs a GNOME Wayland session.' },
+  'no-gjs': { text: 'Needs GNOME Shell (gjs not found).' }
 };
 
 function GnomeExtensionRow({ setup, onChange }: { setup: LinuxComputerSetup; onChange(s: ComputerHostLocalState): void }) {
@@ -58,9 +58,8 @@ function GnomeExtensionRow({ setup, onChange }: { setup: LinuxComputerSetup; onC
         <>
           GNOME extension{' '}
           <InfoTip label="About the GNOME extension">
-            On Wayland an app can’t see other windows or move the pointer, so Stem asks GNOME Shell through a small
-            extension of its own. It does nothing unless computer control is running. It lives in your extensions
-            folder and shows up in GNOME’s Extensions app, where you can turn it off.
+            On Wayland, apps can’t see other windows or move the pointer, so Stem uses a small GNOME Shell
+            extension. It does nothing unless computer control is running. Turn it off in GNOME’s Extensions app.
           </InfoTip>
         </>
       }
@@ -103,9 +102,9 @@ const SCRATCH_TTLS: { label: string; days: number | null }[] = [
 
 /** One-line meaning of each approval mode, shown under the row so the pick is legible. */
 const APPROVAL_HINTS: Record<string, string> = {
-  manual: 'Only allowlisted commands run on their own; everything else pauses for you',
-  assisted: 'A safety check runs what you asked for and turns the rest back; you decide after repeated refusals',
-  yolo: 'Every command runs immediately, no questions asked'
+  manual: 'Allowlisted commands run; others wait for you',
+  assisted: 'An AI check runs what you asked for; after three refusals, you decide',
+  yolo: 'Every command runs at once, unchecked'
 };
 
 type JudgeRuleField = 'judgeAllow' | 'judgeDeny' | 'judgeEnvironment';
@@ -115,19 +114,19 @@ const JUDGE_RULE_ROWS: { field: JudgeRuleField; label: string; tip: string; plac
   {
     field: 'judgeAllow',
     label: 'Always allow',
-    tip: 'Things the safety check may let run without asking, in your words. It reads them on every command it checks.',
+    tip: 'In your own words: what the safety check may run without asking you.',
     placeholder: 'e.g. Installing Python packages into a project venv. kubectl get/describe on any cluster.'
   },
   {
     field: 'judgeDeny',
     label: 'Never allow',
-    tip: 'Things the safety check must never let run without you — these win over everything else, including Always allow.',
+    tip: 'In your own words: what must always come to you. Beats Always allow.',
     placeholder: 'e.g. Anything that touches production databases. git push to main.'
   },
   {
     field: 'judgeEnvironment',
     label: 'About my setup',
-    tip: 'Facts that help the safety check judge a command: which machines, folders and services are yours and how much they matter.',
+    tip: 'Which machines, folders and services are yours and how much they matter, so the check judges better.',
     placeholder: 'e.g. The VPS container is disposable. Repos under ~/local are mine. ~/Documents/Archived is records — read only.'
   }
 ];
@@ -293,7 +292,7 @@ export function AutonomySections() {
 
   async function updateExec(patch: Partial<ExecSettings>): Promise<boolean> {
     if (execSavePending.current) {
-      setExecSaveError('Wait for the current command setting to finish saving.');
+      setExecSaveError('Still saving the last change.');
       return false;
     }
     const previous = exec;
@@ -311,7 +310,7 @@ export function AutonomySections() {
       return true;
     } catch {
       setExec(previous);
-      setExecSaveError('Could not save command settings. Check the connection and try again.');
+      setExecSaveError('Couldn’t save. Check the connection and try again.');
       return false;
     } finally {
       execSavePending.current = false;
@@ -330,7 +329,7 @@ export function AutonomySections() {
     }
     const path = (bashPathDraft.trim() || exec.gitBashPath || hostShell?.gitBashPath || '').trim();
     if (!path) {
-      setBashPathError('Git Bash was not found. Paste the path to bash.exe, then choose Git Bash again.');
+      setBashPathError('Git Bash not found. Paste the bash.exe path, then pick Git Bash again.');
       return;
     }
     setBashPathError('');
@@ -357,7 +356,7 @@ export function AutonomySections() {
     // resolveGitBashExecutable ignores anything that is not bash.exe, so saving
     // a git.exe here would show a path in Settings that nothing ever uses.
     if (!picked.toLowerCase().endsWith('bash.exe')) {
-      setBashPathError(`That is not bash.exe. Pick the shell itself, usually Git\\bin\\bash.exe.`);
+      setBashPathError(`Not bash.exe. Pick Git\\bin\\bash.exe.`);
       return;
     }
     setBashPathError('');
@@ -402,9 +401,8 @@ export function AutonomySections() {
             <>
               Let Stem run shell commands (CLIs, git, agent-browser){' '}
               <InfoTip label="How command approval works">
-                What runs on its own is governed by the approval mode below — from manual (you
-                approve everything unlisted) to yolo (everything runs). Folders you marked
-                read-only are always protected.
+                The approval mode below, from Manual to Yolo, decides what runs without you. Read-only
+                folders stay protected.
               </InfoTip>
             </>
           }
@@ -427,12 +425,9 @@ export function AutonomySections() {
                     <>
                       Windows shell{' '}
                       <InfoTip label="About the Windows shell">
-                        Commands run in Git Bash when Git for Windows is installed, and fall back to
-                        Command Prompt (cmd.exe) if it is not. Stem looks in the usual places (no
-                        PowerShell); if Git is somewhere unusual, paste the path to its bash.exe.
-                        Only Git for Windows counts — WSL's bash runs in a Linux VM, where the
-                        read-only folder guard cannot see the paths it uses. Switching shells
-                        changes which commands auto-run (dir vs ls) and how quotes work.
+                        Commands run in Git Bash if Git for Windows is installed, otherwise in Command
+                        Prompt (cmd.exe), never PowerShell. If Git is somewhere unusual, paste its bash.exe
+                        path. WSL's bash isn't supported: the read-only folder guard can't see its paths.
                       </InfoTip>
                     </>
                   }
@@ -481,19 +476,21 @@ export function AutonomySections() {
                 <>
                   Approval mode{' '}
                   <InfoTip label="About approval modes">
-                    Governs every command — ones Stem runs itself and ones a coding agent asks to
-                    run. <strong>Manual</strong> — only allowlisted commands run on their own;
-                    everything else pauses for your approval. <strong>Assisted</strong> — an AI
-                    safety check reads what you wrote and the commands run so far (never the
-                    assistant's own explanations) and runs what you asked for. Anything else is
-                    turned back to the assistant to find a safer way; after three refusals in a row
-                    you decide — a card in a chat, and mail or scheduled work pauses until you answer
-                    it in the Inbox.{' '}
-                    <strong>Yolo</strong> — every command runs immediately, no questions asked (folders
-                    you marked read-only stay protected). The safety check is a heuristic, not a
-                    security boundary; the model it runs on lives under Models. A card that pauses
-                    waits ten minutes for you — after that the command is dropped and the assistant
-                    is told nobody answered, not that you refused.
+                    For commands from Stem and coding agents.
+                    <ul>
+                      <li>
+                        <strong>Manual</strong>: only allowlisted commands run; others wait for you.
+                      </li>
+                      <li>
+                        <strong>Assisted</strong>: an AI check runs what you asked for; after three refusals
+                        you decide (mail and scheduled runs wait in the Inbox).
+                      </li>
+                      <li>
+                        <strong>Yolo</strong>: everything runs.
+                      </li>
+                    </ul>
+                    Read-only folders stay protected, except from a Claude Code persona that approves its
+                    own actions. The AI check can miss unsafe commands. Requests expire after 10 minutes.
                   </InfoTip>
                 </>
               }
@@ -505,7 +502,7 @@ export function AutonomySections() {
                 options={[
                   { value: 'manual', label: 'Manual' },
                   { value: 'assisted', label: 'Assisted' },
-                  { value: 'yolo', label: 'Yolo', title: 'Every command runs immediately — use with care' }
+                  { value: 'yolo', label: 'Yolo', title: 'Runs every command unchecked' }
                 ]}
                 onChange={(v) => updateExec({ approvalMode: v as ExecSettings['approvalMode'] })}
               />
@@ -545,11 +542,10 @@ export function AutonomySections() {
                   <>
                     Always-allowed commands{' '}
                     <InfoTip label="About the allowlist">
-                      Prefix and Regex rules that run without the safety check for Stem’s own commands
-                      and coding agents. Regex matches one whole command segment exactly as written,
-                      including quotes; every segment in a chain must match separately. Folder and unsafe-command
-                      guards still apply. Pathological JavaScript regex can make approvals unresponsive. Approval
-                      cards only learn Prefix rules.
+                      Commands matching these Prefix or Regex rules skip the safety check. A Regex must
+                      match a whole command, quotes included; in a chain (a &amp;&amp; b) each part must
+                      match. Folder and unsafe-command guards still apply. A badly written regex can freeze approvals.
+                      Approval cards only add Prefix rules.
                     </InfoTip>
                   </>
                 }
@@ -683,8 +679,8 @@ export function AutonomySections() {
                     type="text"
                     placeholder={
                       allowKind === 'prefix'
-                        ? 'Add a prefix, e.g. git push'
-                        : 'Add a regex, matched against the whole command segment'
+                        ? 'Prefix, e.g. git push'
+                        : 'Regex for a whole command'
                     }
                     aria-label={`Add an allowlisted command ${allowKind}`}
                     disabled={execSaving}
@@ -696,7 +692,7 @@ export function AutonomySections() {
                   />
                   {allowError && <em className="exec-rule-error">{allowError}</em>}
                   {!regexSupported && (
-                    <em className="exec-rule-error">Regex rules require an updated Stem server.</em>
+                    <em className="exec-rule-error">Regex rules need a newer Stem server.</em>
                   )}
                 </form>
               </DisclosureRow>
@@ -711,10 +707,8 @@ export function AutonomySections() {
                 <>
                   Scratch files{' '}
                   <InfoTip label="About scratch files">
-                    Commands run in a folder of their own per chat, so downloads, scripts and build
-                    output stay with the conversation that made them. Deleting a chat deletes its
-                    folder. A folder is cleared once nothing in it — and nothing in the chat — has
-                    been touched for the chosen time; anything you want kept belongs in your Files.
+                    Each chat’s commands work in their own folder, deleted with the chat or once both sit
+                    untouched for the time set here. Keep what you need in your Files.
                   </InfoTip>
                 </>
               }
@@ -794,13 +788,10 @@ export function AutonomySections() {
             label={<strong>Run commands on this computer</strong>}
             hint={
               <>
-                Let your Stem server run commands here — for the things only this machine has{' '}
+                Let your Stem server run commands on this machine{' '}
                 <InfoTip label="What switching this on means">
-                  With this on, the assistant can target this computer by name and commands run
-                  here after the same approval policy as everywhere else — but nothing on this
-                  machine is pre-approved: every command prefix is judged or asks you until you
-                  choose "Always allow" for it. Switching this off stops new commands
-                  immediately. Leave it off if this Stem server isn't yours alone.
+                  Commands here follow the approval mode; none are pre-approved until you pick
+                  “Always allow”. Off stops new commands. Turn on only if the server is yours alone.
                 </InfoTip>
               </>
             }
@@ -837,12 +828,10 @@ export function AutonomySections() {
               <>
                 Let your Stem server drive a coding agent installed here{' '}
                 <InfoTip label="What switching this on means">
-                  With this on, a persona pinned to this computer in Manage → Personas — or a chat,
-                  when “Allow in chats” above sends it here — can run a coding agent (Claude Code,
-                  OpenCode) on this machine, with its own logins and files. Its
-                  commands follow the server's approval mode — safe ones run, flagged ones pause on
-                  a card. Switching this off stops new runs immediately. Leave it off if this Stem
-                  server isn't yours alone.
+                  A persona pinned to this computer, or a chat sent here by “Allow in chats”, can run
+                  a coding agent (Claude Code, OpenCode) here with this machine’s logins and files,
+                  under the approval mode. Off stops new runs. Only turn on if this server is yours
+                  alone.
                 </InfoTip>
               </>
             }
@@ -889,14 +878,10 @@ export function AutonomySections() {
                 <>
                   Stem can see the screen and drive the mouse and keyboard here{' '}
                   <InfoTip label="What switching this on means">
-                    A persona pinned to this {MACHINE} in Manage → Personas — or a chat, when “Allow in chats”
-                    above sends it here — gets a <code>computer</code> tool:
-                    it takes screenshots, clicks and types here, with no per-action approval. While it
-                    works a banner says so. Driving the whole screen, any key or mouse movement of your
-                    own stops the run at once; working inside one app’s window (which it can do even
-                    when that window is {IS_MAC ? 'on another Space or ' : ''}behind others), it leaves your mouse and
-                    keyboard alone and the banner’s Stop button ends it. Switching this off stops new
-                    runs immediately. Leave it off if this Stem server isn’t yours alone.
+                    A persona pinned to this {MACHINE}, or a chat sent by “Allow in chats”, can take
+                    screenshots, click and type, with no per-action approval. On the whole screen, your
+                    own mouse or keyboard stops it; in one app’s window it leaves you alone, so use the
+                    banner’s Stop. Off stops new runs. Only turn on if this server is yours alone.
                     {IS_MAC ? ' Needs macOS 14 or newer.' : ''}
                   </InfoTip>
                 </>
@@ -921,10 +906,9 @@ export function AutonomySections() {
                   <>
                     macOS permissions{' '}
                     <InfoTip label="About these permissions">
-                      Screen Recording lets Stem take screenshots, Accessibility lets it click and type,
-                      Input Monitoring lets it notice your own input and stop. macOS asks once per grant;
-                      a refused one is changed under System Settings → Privacy &amp; Security. This list
-                      re-checks itself whenever you come back to this window.
+                      Screen Recording for screenshots, Accessibility for clicking and typing, Input
+                      Monitoring to stop when you take over. Change a refused one in System Settings →
+                      Privacy &amp; Security.
                     </InfoTip>
                   </>
                 }
@@ -987,13 +971,9 @@ export function AutonomySections() {
                 <>
                   Stem can work in your browser here, signed in as you{' '}
                   <InfoTip label="What switching this on means">
-                    A persona pinned to this {MACHINE}’s browser in Manage → Personas — or a chat, when “Allow in
-                    chats” above sends it here — gets a <code>browser</code> tool: it opens pages in background
-                    tabs, reads them, clicks, types, fills forms, uploads files Stem holds and downloads, in
-                    any ordinary tab, with no per-action approval. The tab it works in shows a coloured border
-                    and a Stop button, and the browser shows that an extension is debugging it while a run is
-                    on. It never switches the tab you are looking at. Switching this off stops new runs
-                    immediately. Leave it off if this Stem server isn’t yours alone.
+                    A persona pinned to this {MACHINE}’s browser, or a chat sent by “Allow in chats”, can
+                    browse, fill forms, upload and download as you, with no per-action approval. Its tab has a coloured border and a Stop button. Off stops new
+                    runs. Only turn on if this server is yours alone.
                   </InfoTip>
                 </>
               }
@@ -1034,11 +1014,10 @@ export function AutonomySections() {
                   label="Use"
                   hint={
                     <>
-                      The browser profile Stem starts in; it opens the browser when it is closed{' '}
+                      The profile Stem starts in; it opens the browser if needed{' '}
                       <InfoTip label="Several profiles">
-                        Stem works in every browser profile that has the extension. A task starts in this one, and
-                        moves to another when you ask (“in my work browser…”) or when the page it needs is open
-                        there. Name the profiles below so you and Stem can tell them apart.
+                        Stem can use every profile with the extension. It starts here and switches when you ask
+                        (“in my work browser…”) or when the page it needs is open elsewhere.
                       </InfoTip>
                     </>
                   }
@@ -1091,7 +1070,7 @@ function BrowserProfilesRow({
         {state.browsers.map((b) => (
           <BrowserProfileLine key={b.id} browser={b} onState={onState} />
         ))}
-        <em className="scratch-empty">Each browser’s Stem button shows the name its profile goes by.</em>
+        <em className="scratch-empty">The Stem button in each browser shows its profile’s name.</em>
       </div>
     </DisclosureRow>
   );
@@ -1143,8 +1122,8 @@ function BrowserProfileLine({ browser, onState }: { browser: BrowserInfo; onStat
           if (
             browser.connected &&
             !window.confirm(
-              `Remove the Stem extension from ${browserLabel(browser)}?\n\nStem can no longer use this profile. ` +
-                'To bring it back, use Set up again and load the extension there.'
+              `Remove the Stem extension from ${browserLabel(browser)}?\n\n` +
+                'Stem can’t use this profile until you set it up again.'
             )
           ) {
             return;
@@ -1208,9 +1187,8 @@ function BrowserExtensionRow({
           <>
             <span className={`ext-status${connected.length > 0 ? ' ok' : ''}`}>{status}</span>{' '}
             <InfoTip label="Installing the extension">
-              Set up puts the extension in a folder and tells {SETUP_BROWSERS} how to reach Stem. Then you
-              load that folder once in each browser, following the steps shown here. Stem updates the extension itself
-              afterwards.
+              Set up puts the extension in a folder and connects {SETUP_BROWSERS} to Stem. Load that folder
+              once in each browser (steps below); Stem keeps it updated.
             </InfoTip>
           </>
         }
@@ -1306,7 +1284,7 @@ function LoadUnpackedSteps({
       <ol>
         <li>
           {onDone && 'Adding a profile? Switch the browser to it first. '}
-          Open {browser ? `${browser.name}’s` : 'your browser’s'} extensions page: type this into the address bar.
+          Type this into {browser ? `${browser.name}’s` : 'your browser’s'} address bar:
           <div className="ext-line">
             <code>{url}</code>
             <CopyIcon text={url} label={`Copy ${url}`} />
@@ -1323,22 +1301,20 @@ function LoadUnpackedSteps({
           </div>
         </li>
         <li>
-          Turn on <strong>Developer mode</strong>,{' '}
-          {browser?.name === 'Microsoft Edge' ? 'in the left sidebar' : 'the switch at the top right'} of that page.
+          Turn on <strong>Developer mode</strong>{' '}
+          ({browser?.name === 'Microsoft Edge' ? 'left sidebar' : 'top right'}).
         </li>
         <li>
           {IS_MAC ? (
             <>
-              Click <strong>Load unpacked</strong>. In the folder picker press <kbd>⌘</kbd>
+              Click <strong>Load unpacked</strong>, press <kbd>⌘</kbd>
               <kbd>⇧</kbd>
-              <kbd>G</kbd>, paste the path below with <kbd>⌘</kbd>
-              <kbd>V</kbd> (Set up already copied it), press Return, then <strong>Select</strong>.
+              <kbd>G</kbd>, paste this path (already copied), press Return, then <strong>Select</strong>.
             </>
           ) : (
             <>
-              Click <strong>Load unpacked</strong>. In the folder picker press <kbd>Ctrl</kbd>
-              <kbd>L</kbd>, paste the path below with <kbd>Ctrl</kbd>
-              <kbd>V</kbd> (Set up already copied it), press Enter, then <strong>Select</strong>.
+              Click <strong>Load unpacked</strong>, press <kbd>Ctrl</kbd>
+              <kbd>L</kbd>, paste this path (already copied), press Enter, then <strong>Select</strong>.
             </>
           )}
           <div className="ext-line">
@@ -1349,13 +1325,13 @@ function LoadUnpackedSteps({
       </ol>
       {onDone ? (
         <div className="ext-line">
-          <span className="muted">Do this in each browser and profile you want Stem to use.</span>
+          <span className="muted">Repeat in each browser and profile Stem should use.</span>
           <button className="btn sm" onClick={onDone}>
             Done
           </button>
         </div>
       ) : (
-        <div className="muted">This turns green as soon as the extension connects. Do it once in each browser.</div>
+        <div className="muted">Turns green when the extension connects.</div>
       )}
     </div>
   );

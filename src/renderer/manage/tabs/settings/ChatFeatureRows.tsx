@@ -102,11 +102,8 @@ export function ChatCodingRows({
           <>
             Chats with no persona, on every device{' '}
             <InfoTip label="About coding agents in chats">
-              With this on, a chat that runs as no persona can hand work to a coding agent when you ask
-              for one. Personas are not affected: a persona codes only if its coding setup in Manage →
-              Personas says so, even with this on. This is a setting of your Stem server, so it applies
-              to chats from every device — the computer the agent runs on still needs its own “Run
-              coding agents on this computer” switch.
+              Lets a chat with no persona hand work to a coding agent when you ask. Personas use their own
+              setup. The agent’s computer also needs “Run coding agents on this computer” on.
             </InfoTip>
           </>
         }
@@ -125,7 +122,7 @@ export function ChatCodingRows({
           hint={
             coding.target
               ? 'Every chat’s coding agent runs here'
-              : 'The model picks the agent and computer per request, from the ones switched on'
+              : 'The model picks an agent and computer each time, from those turned on'
           }
         >
           <RowSelect
@@ -167,16 +164,14 @@ const MAC_FEATURES = {
     tipLabel: 'About computer control in chats',
     tip: (
       <>
-        With this on, a chat that runs as no persona can see and drive a Mac or Windows PC when you ask it to do
-        something there. Personas are not affected: a persona controls a computer only if it is pinned to one in Manage →
-        Personas, even with this on. This is a setting of your Stem server, so it applies to chats from every
-        device — the computer itself still needs its own “Let Stem control this computer” switch, and shows a
-        banner while it is being driven. The chat’s model has to accept images.
+        Lets a chat with no persona see and control a computer when you ask. Personas need their own pin.
+        The computer also needs “Let Stem control this computer” on and shows a banner while in use. The
+        chat’s model must accept images.
       </>
     ),
     targetLabel: 'In chats, control',
     targetAria: 'Computer chats control',
-    pickHint: 'The model picks the computer per request',
+    pickHint: 'The model picks the computer each time',
     fixedHint: 'Every chat drives this computer'
   },
   browser: {
@@ -186,16 +181,13 @@ const MAC_FEATURES = {
     tipLabel: 'About browser control in chats',
     tip: (
       <>
-        With this on, a chat that runs as no persona can work in your browser — your real one, signed in —
-        when you ask it to. Personas are not affected: a persona drives a browser only if it is pinned to one in
-        Manage → Personas, even with this on. This is a setting of your Stem server, so it applies to chats from
-        every device — the computer itself still needs its own browser-control switch, and the tab Stem works in
-        shows a marker with a Stop button.
+        Lets a chat with no persona work in your real, signed-in browser when you ask. Personas need their own
+        pin. The computer also needs its browser-control switch on; Stem’s tab shows a Stop button.
       </>
     ),
     targetLabel: 'Browser for chats',
     targetAria: 'Computer whose browser chats use',
-    pickHint: 'The model picks the computer per request',
+    pickHint: 'The model picks the computer each time',
     fixedHint: 'Every chat uses this computer’s browser'
   }
 } as const;
@@ -315,7 +307,7 @@ function ChatBrowserProfiles({
 }
 
 /** Why computer control wears an Alpha pill, in Settings and the persona editor. */
-export const COMPUTER_ALPHA_TITLE = 'Alpha: computer control works, but it can misclick or lose its place, and its rules are still changing.';
+export const COMPUTER_ALPHA_TITLE = 'Alpha: it works, but can misclick or lose its place, and its rules may change.';
 
 export function ChatComputerRows(props: { devices: DeviceInfo[]; clientDeviceId: string | null }) {
   return <ChatMacRows feature="computer" {...props} />;

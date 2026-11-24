@@ -60,8 +60,7 @@ export function RecallRecommendation({
       <div className="callout callout-info release-notes-recommend" role="note" aria-label="Recommended memory setup">
         <p>
           <Check size={13} /> <strong>Switched.</strong> The {downloads > 1 ? 'models download' : 'model downloads'} in
-          the background{embedChanges ? ' and your memory is re-indexed as it is used' : ''}; Manage → Memory
-          shows the progress, and recall keeps working on the old setup until the new one is ready.
+          the background{embedChanges ? ' and memory re-indexes as it is used' : ''}.
         </p>
       </div>
     );
@@ -70,8 +69,7 @@ export function RecallRecommendation({
     return (
       <div className="callout callout-info release-notes-recommend" role="note" aria-label="Recommended memory setup">
         <p>
-          <Check size={13} /> <strong>Kept.</strong> Nothing changed. The switch is under Manage → Memory
-          whenever you want it.
+          <Check size={13} /> <strong>Kept.</strong> Switch later under Manage → Memory.
         </p>
       </div>
     );
@@ -79,18 +77,13 @@ export function RecallRecommendation({
   return (
     <div className="callout callout-info release-notes-recommend" role="note" aria-label="Recommended memory setup">
       <p>
-        <strong>Memory search has a new recommended setup.</strong> This version ships EmbeddingGemma 2,
-        a built-in embedding model that finds the candidate memories for each message. In Stem's
-        benchmarks it found about 70% of the memories that mattered where Qwen3 found under 40%, using
-        about half the memory. With Stem GTE Memory picking from what it finds, it is the default for new
-        installs. Your Stem still uses {describe(retrieval)}, because an update never changes a setting
-        you made.
+        <strong>Memory search has a new recommended setup.</strong> It finds about 70% of relevant memories (Qwen3: under 40%) with half the RAM.
+        You still use {describe(retrieval)}.
         {embedChanges && ' Switching re-indexes your memory once, in the background.'}
       </p>
       {state === 'error' && (
         <p className="retrieval-status-error">
-          <TriangleAlert size={12} /> Could not switch: {error}. You can still change it under Manage →
-          Memory.
+          <TriangleAlert size={12} /> Could not switch: {error}. Try under Manage → Memory.
         </p>
       )}
       <div className="push-row">

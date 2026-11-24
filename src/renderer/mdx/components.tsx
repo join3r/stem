@@ -639,7 +639,7 @@ export function Form({
         </div>
       ) : host ? (
         <div className="mdx-form-foot">
-          {answered} of {fields.length} answered · skip any you are unsure about · send from the bar{' '}
+          {answered} of {fields.length} answered · send from the bar{' '}
           {host.place === 'below' ? 'below' : 'above'}
         </div>
       ) : (

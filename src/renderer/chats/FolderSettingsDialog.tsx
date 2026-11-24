@@ -70,7 +70,7 @@ export function FolderSettingsDialog(props: {
             className="ci-textarea"
             aria-label="Folder description"
             rows={3}
-            placeholder="What belongs here, e.g. “Work on the Cloudfarms app: bugs, releases, customer questions”"
+            placeholder="What belongs here, e.g. “Cloudfarms bugs and releases”"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
@@ -80,9 +80,7 @@ export function FolderSettingsDialog(props: {
           Move matching chats here automatically
         </label>
         <p className="muted folder-dialog-hint">
-          Once a chat has sat untouched for a day, Stem moves it here if it fits the name and description.
-          Chats you put somewhere yourself and private chats are never moved. Runs on the same model as
-          subjects, under Models.
+          Idle chats that fit move here after a day. Private and hand-filed chats stay put.
         </p>
         <div className="mcp-approval-actions">
           <button className="push" onClick={props.onCancel}>
@@ -124,12 +122,10 @@ export function IncludeOldChatsDialog(props: {
           <strong>Move existing chats too?</strong>
         </div>
         <p className="muted">
-          From now on, new chats that fit “{props.folderName}” move there once they have been idle for a day.
+          New chats that fit “{props.folderName}” move there after a day idle.
         </p>
         <p className="muted">
-          Stem can also look through the chats that are already outside any folder and have been idle for a
-          day, and move the ones that fit. Each chat is looked at once, in the background. Chats you put
-          somewhere yourself stay where they are.
+          Older chats outside folders can move too.
         </p>
         <div className="mcp-approval-actions">
           <button className="push" onClick={() => props.onAnswer(true)}>

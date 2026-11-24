@@ -597,7 +597,7 @@ function Donut({ data, unit, width, title }: { data: ChartData; unit?: string; w
   const [hover, setHover] = useState<number | null>(null);
   const slices = donutSlices(data.labels, data.series[0].values);
   const total = slices.reduce((sum, s) => sum + s.value, 0);
-  if (!slices.length || total <= 0) return <div className="chart-error">Nothing to chart: every value is zero or negative.</div>;
+  if (!slices.length || total <= 0) return <div className="chart-error">Nothing to chart: no positive values.</div>;
   const size = Math.min(200, Math.max(140, width * 0.45));
   const R = size / 2;
   const r = R * 0.62;

@@ -189,7 +189,7 @@ export function FilesTab() {
     // Main rejects these too (files/store.ts) — checking here turns a thrown IPC
     // error into an inline message instead of a silently dropped click.
     if (name.includes('/') || name.includes('\\') || name.startsWith('.')) {
-      setDirError('Use a plain name — no slashes, and not starting with a dot.');
+      setDirError('Use a plain name: no slashes or leading dot.');
       return;
     }
     try {
@@ -245,7 +245,7 @@ export function FilesTab() {
               setNewDir(newDir === null ? '' : null);
               setDirError(null);
             }}
-            title="Create a subfolder (it also becomes a drop destination)"
+            title="New subfolder (also a drop destination)"
             aria-label="New subfolder"
           >
             <FolderPlus size={14} />
@@ -303,9 +303,8 @@ export function FilesTab() {
 
       {empty ? (
         <p className="muted">
-          Drop a file anywhere on the Stem window and choose “Add to Files”, and a copy is kept
-          here for good. Stem is told the name of every file in this folder at the start of each
-          turn, and reads the ones it needs — so keep it to things worth having on hand.
+          Drop a file on the Stem window and choose “Add to Files” to keep a copy here. The
+          assistant sees the file names and opens the ones it needs.
         </p>
       ) : (
         <>
@@ -428,13 +427,9 @@ export function FilesTab() {
                 {' · '}
                 large subfolders are summarized for the assistant
                 <InfoTip label="How the assistant sees a big folder">
-                  Every turn, Stem lists the names of the files in this folder so the assistant
-                  knows what it can read. Past {FILES_CONTEXT_LIMIT} files, a subfolder with more
-                  than a handful becomes one line with a count and a few names, and the whole list
-                  is capped at {FILES_CONTEXT_LIMIT} lines. Everything is still on disk and readable;
-                  the assistant looks inside a folder when it needs to. Tool folders such as
-                  virtualenvs and node_modules are named but never listed. For a pile this size, a
-                  connected folder with indexing on is the better fit.
+                  The assistant sees up to {FILES_CONTEXT_LIMIT} file names. Above that, big
+                  subfolders show as a count and a few names. All files stay readable. For this
+                  many files, a connected folder with search indexing works better.
                 </InfoTip>
               </>
             )}

@@ -237,7 +237,7 @@ export function SkillsTab({ models }: { models: ModelSummary[] }) {
       {skills.length === 0 && offline ? (
         <p className="muted">Your skills live on Stem’s server, which can’t be reached right now.</p>
       ) : skills.length === 0 ? (
-        <p className="muted">No skills yet. Stem saves reusable procedures it works out, or you can drop a SKILL.md folder into the skills directory.</p>
+        <p className="muted">No skills yet. Stem saves procedures it works out, or add a SKILL.md folder to the skills directory.</p>
       ) : (
         <div className="group">
           {skills.map((s) => (
@@ -337,8 +337,8 @@ export function SkillsTab({ models }: { models: ModelSummary[] }) {
             </select>
           </div>
           <p className="muted">
-            Stem switches this skill off after {selectedSkill.retiresAfterDays} days without use. It stays on
-            disk and you can switch it back on.
+            Switched off after {selectedSkill.retiresAfterDays} days unused; it stays on disk and can be switched
+            back on.
           </p>
         </div>
       )}
@@ -382,10 +382,9 @@ export function SkillsTab({ models }: { models: ModelSummary[] }) {
       <div className="grp-head grp-head-row">
         Saving skills
         <InfoTip label="About saving skills">
-          <strong>Only when I ask</strong> — Stem never saves a skill on its own. It can still
-          suggest one in its reply, and it saves it if you say yes. <strong>Ask first</strong> —
-          Stem proposes a skill and you approve it in a card. <strong>Save automatically</strong> —
-          Stem saves what it learns and tells you here.
+          <strong>Only when I ask</strong>: Stem never saves on its own, but may suggest a skill.{' '}
+          <strong>Ask first</strong>: Stem proposes one for you to approve.{' '}
+          <strong>Save automatically</strong>: Stem saves what it learns and tells you here.
         </InfoTip>
       </div>
       <div className="formgroup">
@@ -403,19 +402,15 @@ export function SkillsTab({ models }: { models: ModelSummary[] }) {
         {/* The part people read the wrong way round: all three values constrain
             Stem's own initiative, never a request the user made out loud. */}
         <p className="muted">
-          Asking Stem to save a skill always works, whichever of these you pick — the setting only
-          limits what Stem does unprompted.
+          Asking Stem to save a skill always works; this limits what it does unprompted.
         </p>
       </div>
 
       <div className="grp-head grp-head-row">
         Skills model
         <InfoTip label="About the skills model">
-          Does all the model-driven skills work: writes a new skill (or improves an existing one)
-          after a turn that earned it, handles /learn, and runs the tidy-up pass that merges
-          duplicates. Writing a skill is judgment work, so left unset it follows the model you chat
-          with — never the cheap Quick tasks model. Retiring skills unused for 90 days is a plain
-          clock and uses no model.
+          Writes and improves skills, handles /learn, and merges duplicates. Left unset it uses the
+          model you chat with, not the Quick tasks model.
         </InfoTip>
       </div>
       <div className="formgroup">

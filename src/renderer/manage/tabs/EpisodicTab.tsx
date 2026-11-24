@@ -145,7 +145,7 @@ export function EpisodicTab() {
                 </button>
               ))}
             </div>
-            <p className="muted">Counts chat text only. When it grows past this, Stem drops the oldest messages first.</p>
+            <p className="muted">Counts chat text only. Past the limit, Stem deletes the oldest messages first.</p>
           </div>
         </div>
       )}
@@ -155,8 +155,7 @@ export function EpisodicTab() {
           <strong>
             Episodic recall{' '}
             <InfoTip label="About episodic recall">
-              The searchable history of past chats Stem draws on to recall what you've discussed
-              before. Stored as a local database, never browsed directly.
+              Searchable history of your past chats, which Stem recalls from. Not browsable here.
             </InfoTip>
           </strong>
           <span className="memory-view-actions">
@@ -211,8 +210,8 @@ export function EpisodicTab() {
           <strong>
             Conversation summaries{' '}
             <InfoTip label="About conversation summaries">
-              A rolling English summary per chat — what was discussed, decided, and left open. Stem
-              recalls these before digging into verbatim messages.
+              A running English summary of each chat: what was discussed, decided and left open.
+              Stem checks these before full messages.
             </InfoTip>
           </strong>
           <span className="memory-view-actions">
@@ -223,7 +222,7 @@ export function EpisodicTab() {
         </div>
         {!summaries && <p className="muted">{offline ? unavailable : 'Loading…'}</p>}
         {summaries && summaries.length === 0 && (
-          <p className="muted">Summaries build as you chat (and backfill for older chats while Stem is idle).</p>
+          <p className="muted">Summaries appear as you chat. Older chats are summarized while Stem is idle.</p>
         )}
         {summaries && summaries.map((s) => (
           <SummaryRow key={s.id} summary={s} onDelete={(id) => void deleteSummary(id)} />

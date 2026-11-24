@@ -329,7 +329,7 @@ export function TasksTab({
                   <summary className="muted">
                     {t.rewritten.kind === 'edit'
                       ? `Edited by Stem in a chat on ${formatWhen(t.rewritten.at)}.`
-                      : `Rewritten by Stem on ${formatWhen(t.rewritten.at)} to stand alone — runs no longer see the chat.`}{' '}
+                      : `Rewritten by Stem on ${formatWhen(t.rewritten.at)} so runs work without the chat.`}{' '}
                     <button
                       className="link-btn"
                       onClick={(e) => {
@@ -406,7 +406,7 @@ export function TasksTab({
                 </Field>
                 <p className="ld-hint">
                   {!isValidCron(d.schedule.trim())
-                    ? 'Not a cron expression yet. Five fields, e.g. 0 8 * * 1-5 for weekdays at 08:00.'
+                    ? 'Not valid cron yet. Five fields, e.g. 0 8 * * 1-5 for weekdays at 08:00.'
                     : draftWords
                       ? `${draftWords}, in the Stem server’s time.`
                       : 'In the Stem server’s time.'}
@@ -440,7 +440,7 @@ export function TasksTab({
               {runs.length === 0 ? (
                 <p className="ld-hint">
                   {t.lastRunAt
-                    ? `Last run ${formatWhen(t.lastRunAt)}${t.lastStatus === 'failed' ? ' (failed)' : ''}. Earlier runs were not recorded; new ones appear here.`
+                    ? `Last run ${formatWhen(t.lastRunAt)}${t.lastStatus === 'failed' ? ' (failed)' : ''}. New runs will appear here.`
                     : 'No runs yet.'}
                 </p>
               ) : (
@@ -473,7 +473,7 @@ export function TasksTab({
                   })}
                 </div>
               )}
-              <p className="ld-hint">Each run starts fresh. A run that mails nothing leaves only this line.</p>
+              <p className="ld-hint">Each run starts fresh. Runs with nothing to report send no mail.</p>
             </>
           )}
         </div>
@@ -509,7 +509,7 @@ export function TasksTab({
             key: 'chat',
             icon: <MessageSquare size={12} />,
             label: 'Describe it in a chat',
-            hint: 'Opens a new chat. Say what to do and when: “every weekday at 8, summarize my unread email”.',
+            hint: 'e.g. “every weekday at 8, summarize my unread email”',
             onPick: onNewChat
           }
         ]}
@@ -522,9 +522,8 @@ export function TasksTab({
       )}
       {tasks.length === 0 ? (
         <p className="muted ld-empty">
-          No scheduled tasks yet. Ask Stem in a chat to do something on a schedule — “every weekday at 8, summarize
-          my unread email” or “check this page hourly and let me know if it changes”. Each run starts fresh, and
-          anything worth seeing arrives as mail in your Inbox.
+          No scheduled tasks yet. Ask in a chat, e.g. “every weekday at 8, summarize my unread email”. Results
+          arrive as mail in your Inbox.
         </p>
       ) : (
         groups.map((g) =>

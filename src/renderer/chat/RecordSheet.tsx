@@ -99,8 +99,7 @@ export function RecordSheet({
           </span>
         </div>
         <p className="muted">
-          Do the task the way you always do. Stem notes what you click and type, by name, and the text in front of you, so
-          it can tell where each value came from. When you press Stop, it writes the steps up as a skill for you to check.
+          Do the task as usual. Stem records clicks, typing and on-screen text, then drafts a skill.
         </p>
         <ul className="record-grants">
           {GRANTS.map((g) => {
@@ -115,10 +114,10 @@ export function RecordSheet({
           })}
         </ul>
         <p className="muted record-fine">
-          Passwords and password managers are never recorded. Nothing leaves this Mac until you press Stop, and then only
-          the steps and the lines each value was found in. Pause any time; ⌃⌥R stops.
+          Passwords and password managers are never recorded. On Stop, only steps and their source lines
+          leave this Mac.
         </p>
-        {!checking && !access && <p className="record-error">Could not read this Mac’s permissions. Check System Settings → Privacy &amp; Security.</p>}
+        {!checking && !access && <p className="record-error">Couldn’t read permissions. Check System Settings → Privacy &amp; Security.</p>}
         {error && <p className="record-error">{error}</p>}
         <div className="mcp-approval-actions">
           {!checking && access && GRANTS.some((g) => !access[g.key]) && (

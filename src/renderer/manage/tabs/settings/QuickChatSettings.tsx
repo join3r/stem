@@ -135,8 +135,8 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
     <>
       <div className="grp-head">Quick Chat</div>
       <div className="group">
-        <ValueRow label={<strong>Summon with</strong>} hint="From anywhere; Escape or the shortcut again hides it">
-          <ShortcutRecorder value={qc.shortcut} onChange={updateShortcut} />
+        <ValueRow label="Summon with" hint="From anywhere; Escape or the shortcut again hides it">
+          <ShortcutRecorder value={qc.shortcut} onChange={updateShortcut} label="Summon Quick Chat" />
         </ValueRow>
         {/* The recorder can't tell whether the key is live: the grab happens in the OS.
             Main reports that back, so a shortcut that will never fire says so here
@@ -145,8 +145,7 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
           <div className="set-vbody">
             <span className="retrieval-test-status err">
               <X size={12} />
-              The system refused this combination — another app is probably holding it. Record a
-              different one.
+              The system refused this shortcut; another app likely uses it. Record another.
             </span>
           </div>
         )}
@@ -158,8 +157,7 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
           shortcutStatus?.registered && (
             <div className="set-vbody">
               <span className="set-sub">
-                Most Linux desktops reserve the Super key for themselves. If nothing happens when
-                you press this, record a combination with Ctrl or Alt instead.
+                Most Linux desktops reserve the Super key. If nothing happens, use Ctrl or Alt instead.
               </span>
             </div>
           )}
@@ -168,9 +166,8 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
             <p className="pair-warn">
               <TriangleAlert size={13} />
               <span>
-                This is a Wayland session, where an app can't grab a key for itself — the
-                shortcut above stays silent no matter what you record. Add a custom keyboard
-                shortcut in your system settings that runs this command instead:
+                On Wayland the shortcut above won’t work. Add a custom shortcut in your system settings
+                that runs:
               </span>
             </p>
             <code className="pair-cmd">{shortcutStatus.summonCommand}</code>
@@ -199,30 +196,30 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
         {shortcutStatus?.wayland ? (
           <>
             <ValueRow
-              label={<strong>Ask about this window</strong>}
-              hint="Opens Quick Chat with a picture and the text of the window you're in. Needs the GNOME extension from Settings → Features → Computer control"
+              label="Ask about this window"
+              hint="Opens Quick Chat with your current window’s picture and text. Needs the GNOME extension (Features → Computer control)"
             >
               <button className="icon-action sm" onClick={copyWindowCommand} title="Copy the command" aria-label="Copy the Ask about this window command">
                 {copiedWindow ? <Check size={14} /> : <Copy size={14} />}
               </button>
             </ValueRow>
             <div className="set-vbody">
-              <span className="set-sub">Add a custom keyboard shortcut in your system settings that runs:</span>
+              <span className="set-sub">Add a custom shortcut in your system settings that runs:</span>
               <code className="pair-cmd">{shortcutStatus.windowSummonCommand}</code>
             </div>
           </>
         ) : (
           <>
             <ValueRow
-              label={<strong>Ask about this window</strong>}
-              hint="Opens Quick Chat beside the window you're in, with a picture and the text of that window attached"
+              label="Ask about this window"
+              hint="Opens Quick Chat beside your current window, with its picture and text attached"
             >
-              <ShortcutRecorder value={qc.windowShortcut} onChange={updateWindowShortcut} />
+              <ShortcutRecorder value={qc.windowShortcut} onChange={updateWindowShortcut} label="Ask about this window" />
             </ValueRow>
             {window.stem.platform === 'darwin' && (
               <ValueRow
                 label="Keep with its window"
-                hint="The panel sits just above the window it's about: other windows can cover it, it comes forward with the window, and it hides while the window is minimised or on another Space"
+                hint="Sits above its window; hides when that window is minimised or on another Space"
               >
                 <button
                   className={`switch${qc.stayWithWindow ? ' on' : ''}`}
@@ -237,8 +234,8 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
               <div className="set-vbody">
                 <span className="retrieval-test-status err">
                   <X size={12} />
-                  The system refused this combination — another app (or the Quick Chat shortcut) is
-                  probably holding it. Record a different one.
+                  The system refused this shortcut; another app or the Quick Chat shortcut likely uses
+                  it. Record another.
                 </span>
               </div>
             )}
@@ -294,7 +291,7 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
 
         <ValueRow
           label="Show progress on other Spaces"
-          hint="Float the progress pill when the main window loses focus & a thread is running"
+          hint="Float the progress pill while a thread runs and Stem isn't in front"
         >
           <button
             className={`switch${qc.followAcrossSpaces ? ' on' : ''}`}
@@ -332,7 +329,7 @@ export function QuickChatSection({ models }: { models: ModelSummary[] }) {
             rows={3}
             placeholder="e.g. Be even more terse here — one or two sentences."
           />
-          <p className="muted">Layered on top of your main custom instructions, only in the Quick Chat overlay.</p>
+          <p className="muted">Added to your standing instructions, only in Quick Chat.</p>
         </DisclosureRow>
       </div>
     </>

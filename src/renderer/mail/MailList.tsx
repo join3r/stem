@@ -175,7 +175,7 @@ export function MailList(props: MailListProps) {
       >
         <span className="row-icon chat">
           {c.status === 'working' ? (
-            <span className="chat-status running" title="A persona is working on this" aria-label="Working" />
+            <span className="chat-status running" title="Working" aria-label="Working" />
           ) : unread ? (
             <Mail size={13} />
           ) : (
@@ -194,7 +194,7 @@ export function MailList(props: MailListProps) {
             {c.private && (
               <span
                 className="mail-private"
-                title="Private conversation — nothing here is saved to memory or read from it"
+                title="Private: not saved to memory or recalled"
                 aria-label="Private conversation"
               >
                 <Lock size={11} />
@@ -307,15 +307,15 @@ export function MailList(props: MailListProps) {
           <span className="row-main">
             <em>
               {mail.conversations.length === 0
-                ? 'No mail yet — send one to a persona with the compose button above.'
-                : 'Inbox zero — nothing waiting.'}
+                ? 'No mail yet. Start one with the pen button.'
+                : 'Nothing waiting.'}
             </em>
           </span>
         </div>
       )}
       {sections.inbox.map((c) => renderRow(c, 'inbox'))}
       {sections.requests.length > 0 && (
-        <div className="mail-list-group" title="First mail from people on other Stems you haven't accepted yet">
+        <div className="mail-list-group" title="From people you haven't accepted">
           Requests ({sections.requests.length})
         </div>
       )}

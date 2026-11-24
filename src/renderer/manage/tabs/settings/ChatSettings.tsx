@@ -82,13 +82,10 @@ export function ConversationSections({ models }: { models: ModelSummary[] }) {
             <>
               Subjects{' '}
               <InfoTip label="About chat subjects">
-                Stem writes each chat a short subject the way an email names a thread — once its
-                first reply has landed, then now and then as the chat grows.{' '}
-                <strong>Everywhere</strong> uses it as the chat's name, so the list, search and the
-                window title all agree. <strong>Inbox only</strong> shows it in the Inbox and leaves
-                names alone. <strong>Off</strong> never calls a model — a chat is named after the
-                first line you typed. A name you type yourself is never overwritten. The model that
-                writes them lives under Models.
+                Stem gives each chat a short subject and updates it as the chat grows. <strong>Everywhere</strong>: the subject becomes the chat’s
+                name. <strong>Inbox only</strong>: shown in the Inbox; names stay. <strong>Off</strong>:
+                no model call; chats are named after your first line. Names you type are never
+                replaced. The model is set in Models.
               </InfoTip>
             </>
           }
@@ -109,8 +106,7 @@ export function ConversationSections({ models }: { models: ModelSummary[] }) {
             <>
               Preview lines in the Inbox{' '}
               <InfoTip label="About preview lines">
-                How much of the newest message each Inbox row shows underneath its subject. The Chats
-                tree is unaffected — it stays one line per chat.
+                How much of the newest message shows under each Inbox subject.
               </InfoTip>
             </>
           }
@@ -131,8 +127,8 @@ export function ConversationSections({ models }: { models: ModelSummary[] }) {
             <>
               Standing instructions{' '}
               <InfoTip label="About standing instructions">
-                High-priority directives Stem follows in every reply — in the main app and in Quick
-                Chat. Stem can also update these itself when you ask it to.
+                Rules Stem follows in every reply, in the main app and Quick Chat. Stem can update them
+                when you ask.
               </InfoTip>
             </>
           }
@@ -143,7 +139,7 @@ export function ConversationSections({ models }: { models: ModelSummary[] }) {
             value={ci.main}
             onChange={(e) => saveCiMain(e.target.value)}
             rows={5}
-            placeholder="e.g. Reply briefly and to the point. Use plain Markdown unless I ask for components."
+            placeholder="e.g. Reply briefly. Use plain Markdown."
           />
         </DisclosureRow>
       </div>

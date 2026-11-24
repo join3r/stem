@@ -2,10 +2,9 @@
 
 ← [Stem guide](../README.md)
 
-Stem writes everything it knows into a single archive: your chats, your memory, your
-skills, your Files, your settings, and the tools you have connected. Taking that
-archive to another computer is how you move Stem. Keeping it somewhere safe is how you
-back Stem up. It is the same file and the same command.
+One archive holds everything Stem knows: chats, memory, skills, Files, settings and
+connected tools. Take it to another computer to move Stem, or keep it somewhere safe as a
+backup. It is the same file either way.
 
 ## Making one
 

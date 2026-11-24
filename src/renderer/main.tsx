@@ -5,6 +5,7 @@ import { QuickChat } from './quickchat/QuickChat';
 import { StatusHud } from './quickchat/StatusHud';
 import { ShortcutsProvider } from './shortcuts';
 import { startTheme } from './theme';
+import { installModalFocus } from './ui/modalFocus';
 import './styles.css';
 
 // The same renderer bundle serves all three windows; the URL flag selects which:
@@ -23,6 +24,8 @@ document.body.classList.add(`platform-${window.stem.platform}`);
 // default, on a chrome color the main process already matched (see
 // desktop/themes.ts and createWindow's backgroundColor).
 startTheme();
+// Every aria-modal dialog takes focus, keeps Tab inside, and returns focus on close.
+installModalFocus();
 
 const root = isHud ? (
   <StatusHud />

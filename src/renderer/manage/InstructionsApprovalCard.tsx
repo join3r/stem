@@ -105,7 +105,7 @@ export function InstructionsApprovalCard() {
           <strong>{actionLabel}</strong>
         </div>
 
-        <p className="muted">The assistant wants to update your standing custom instructions. Choose where they apply and edit the text before applying.</p>
+        <p className="muted">The assistant wants to change your custom instructions. Pick where they apply and edit before applying.</p>
 
         <div className="seg-ctl" role="group" aria-label="Which surface">
           <button className={surface === 'main' ? 'active' : ''} onClick={() => pickSurface('main')} disabled={busy || !ready}>
@@ -118,7 +118,7 @@ export function InstructionsApprovalCard() {
         <p className="muted">
           {surface === 'main'
             ? 'Applies in the main app and in Quick Chat.'
-            : 'An extra layered only on the Quick Chat overlay (on top of Main).'}
+            : 'Added on top of Main, only in Quick Chat.'}
         </p>
 
         <textarea

@@ -109,9 +109,8 @@ export function SkillsResetDialog() {
         ) : (
           <>
             <p className="muted">
-              Stem’s skills were rebuilt. The {plural(count, 'skill', 'skills')} saved by the older
-              version can’t be carried over: they were written to no fixed shape, so Stem can no
-              longer rank them or follow them reliably. They are about to be deleted.
+              Stem’s skills were rebuilt. The {plural(count, 'skill', 'skills')} from the older version
+              can’t be followed reliably anymore and are about to be deleted.
             </p>
 
             <label className="set-check">
@@ -124,8 +123,7 @@ export function SkillsResetDialog() {
               Save a copy in Files first
             </label>
             <p className="muted">
-              They land as plain Markdown in a dated “Saved skills” folder, to read or re-add by
-              hand.
+              As Markdown in a dated “Saved skills” folder, to read or re-add by hand.
             </p>
 
             <p className="muted">How should Stem save skills from now on?</p>
@@ -142,8 +140,7 @@ export function SkillsResetDialog() {
               ))}
             </div>
             <p className="muted">
-              Asking Stem to save a skill always works, whichever of these you pick — the setting
-              only limits what Stem does unprompted.
+              You can always ask Stem to save a skill; this limits what it does on its own.
             </p>
 
             {error && <p className="error">{error}</p>}

@@ -2073,8 +2073,7 @@ export default function App() {
         // a button that teaches people to press it twice.
         <div className="offline-banner" role="status">
           <span className="offline-banner-msg">
-            Stem can’t reach its server — you can read what’s already here, but not send. Memory, skills and
-            search are unavailable until it’s back.
+            Stem can’t reach its server. Read-only until it’s back.
           </span>
         </div>
       )}
@@ -2115,10 +2114,10 @@ export default function App() {
           <div className="update-banner" role="status">
             <span className="update-banner-msg">
               {updateOffer(update) === 'restart'
-                ? `Stem ${update.available} is ready — it installs when you restart.`
+                ? `Stem ${update.available} is ready; it installs when you restart.`
                 : update.state === 'error'
-                  ? `Stem ${update.available} is out, but the download didn't finish. Get it from the release page.`
-                  : `Stem ${update.available} is out. Yours keeps working; update when it suits you.`}
+                  ? `Stem ${update.available} is out, but the download failed. Get it from the release page.`
+                  : `Stem ${update.available} is out. Update when it suits you.`}
             </span>
             <button className="update-banner-btn" onClick={() => void window.stem.installUpdate()}>
               {updateOffer(update) === 'restart' ? 'Restart now' : 'Get the update'}
@@ -2408,7 +2407,7 @@ export default function App() {
         <strong>
           Stem
           {activeChatPrivate && !mailView && (
-            <span className="private-pill" title="Private chat — nothing here is saved to memory or read from it">
+            <span className="private-pill" title="Private: not saved to memory or recalled">
               <Lock size={10} /> Private
             </span>
           )}
