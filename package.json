@@ -45,6 +45,7 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.6.0",
     "@huggingface/transformers": "^4.3.2",
+    "@silvia-odwyer/photon-node": "0.3.4",
     "acpx": "0.22.0",
     "electron-updater": "^6.8.12",
     "ignore": "^7.0.16",

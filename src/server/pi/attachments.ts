@@ -19,6 +19,7 @@ import { writeToUniquePath } from '../files/store';
 import { extractPdfText } from '../folder-index/pdf';
 import { MAIL_FILES_MAX_BYTES, MAIL_FILES_MAX_COUNT, putMailFile } from '../interstem/mail-files';
 import { heicToJpeg, isHeicAttachment, isHeicNameOrMime } from './heic';
+import { looksLikeWebp, webpToJpeg } from './webp';
 import type { MessageAttachment, TurnAttachment } from '../../shared/types';
 
 /** pi `ImageContent` — the shape of each entry in the prompt's `images` array. */
@@ -275,7 +276,8 @@ export async function resolveAttachments(atts: TurnAttachment[]): Promise<Resolv
 
     // Fast path for pasted images: bytes are already base64, no decode round-trip needed.
     // HEIC never takes this path — it has to be decoded to JPEG first.
-    if (imageMime && att.dataBase64 && !att.path && !isHeicNameOrMime(att)) {
+    // WebP is the exception too: it goes to the model as JPEG (see webp.ts).
+    if (imageMime && imageMime !== 'image/webp' && att.dataBase64 && !att.path && !isHeicNameOrMime(att)) {
       out.images.push({ type: 'image', data: att.dataBase64, mimeType: imageMime });
       continue;
     }
@@ -297,7 +299,12 @@ export async function resolveAttachments(atts: TurnAttachment[]): Promise<Resolv
     }
 
     if (imageMime) {
-      out.images.push({ type: 'image', data: bytes.toString('base64'), mimeType: imageMime });
+      const jpeg = looksLikeWebp(bytes) ? await webpToJpeg(bytes) : null;
+      out.images.push(
+        jpeg
+          ? { type: 'image', data: jpeg.toString('base64'), mimeType: 'image/jpeg' }
+          : { type: 'image', data: bytes.toString('base64'), mimeType: imageMime }
+      );
       continue;
     }
 

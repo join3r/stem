@@ -24,6 +24,7 @@ import {
 } from '../session/turns';
 import { useThreadStates } from '../session/store';
 import { useWebSearch } from '../webSearch';
+import { prepareWindowPicture, windowPictureAttachments } from './windowPicture';
 
 // The overlay only ever shows one conversation, so its slice lives under a single
 // fixed key in the shared session store (the real thread id is tracked separately
@@ -75,6 +76,8 @@ export function QuickChat() {
   // "Ask about this window": the window the user summoned from, shown as a chip
   // until it goes out with the first prompt or the user removes it.
   const [windowChip, setWindowChip] = useState<QuickChatWindow | null>(null);
+  // Its picture is re-encoded smaller while the user types (see windowPicture.ts).
+  useEffect(() => prepareWindowPicture(windowChip), [windowChip]);
   // The window this overlay session was summoned for, kept after the chip goes
   // out with a prompt: ⌘N starts a fresh question about the same window, the
   // way main keeps the panel docked beside it. A plain summon that resets forgets it.
@@ -598,10 +601,8 @@ export function QuickChat() {
     }
     // The picture goes as an ordinary image attachment (so the chat shows what
     // was asked about); main adds the window's text by its id.
-    const picture: TurnAttachment[] = chip.imageBase64
-      ? [{ name: `${chip.app} window.jpg`, dataBase64: chip.imageBase64, mime: 'image/jpeg' }]
-      : [];
-    onSend(text, picture, chip.windowId);
+    // Encoding started when the chip showed, so this is normally already done.
+    void windowPictureAttachments(chip).then((picture) => onSend(text, picture, chip.windowId));
   }
 
   const fastTier = selectedModel?.serviceTiers.find((t) => t.id === 'priority');

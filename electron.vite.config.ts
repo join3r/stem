@@ -115,6 +115,8 @@ export default defineConfig({
         // shipped node_modules (asar is off) and loaded lazily on the first
         // .doc/.docx (folder-index/word.ts) — bundling its CJS tree buys
         // nothing but interop risk.
+        // photon-node (WebP → JPEG for the model, server/pi/webp.ts) reads its
+        // .wasm from next to its own file, so it stays in node_modules.
         // electron-updater stays external for the plain reason: it ships in the
         // pruned node_modules anyway (asar is off), it is only loaded on the one
         // platform that uses it (desktop/updates.ts imports it lazily, AppImage
@@ -125,7 +127,8 @@ export default defineConfig({
           '@earendil-works/pi-coding-agent',
           /^pdfjs-dist/,
           'word-extractor',
-          'electron-updater'
+          'electron-updater',
+          '@silvia-odwyer/photon-node'
         ],
         // Multi-input builds default to hashed names; package.json main expects
         // dist/main/index.js, so pin entry names.
