@@ -545,6 +545,9 @@ const api: StemApi = {
   },
   composeMail: (input: MailComposeInput) => ipcRenderer.invoke('mail:compose', input),
   stageAttachment: (att: TurnAttachment) => ipcRenderer.invoke('attachments:stage', att),
+  discardStagedAttachment: (att: TurnAttachment) => ipcRenderer.invoke('attachments:discard', att),
+  stageQuickChatPicture: (att: TurnAttachment) => ipcRenderer.invoke('quickchat:stagePicture', att),
+  cancelQuickChatStart: (turnId: string): Promise<boolean> => ipcRenderer.invoke('quickchat:cancelStart', turnId),
   // The third argument rides only when there is something in it: a server
   // predating it rejects a 3-arg call outright, and a plain reply must keep
   // working across that skew.

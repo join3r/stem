@@ -3422,6 +3422,7 @@ body.platform-win32 .qc-card {
 .qc-chip-text { display: grid; min-width: 0; line-height: 1.25; }
 .qc-chip-text strong { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
 .qc-chip-text small { font-size: var(--fs-11); color: var(--muted); }
+.qc-chip-text small.qc-chip-upload-error { color: var(--warn, var(--muted)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .qc-chip-btn {
   flex: none;
   font: inherit;

@@ -479,7 +479,11 @@ export async function stageAttachment(creds: ServerCredentials, att: TurnAttachm
   if (att.path && isUploadHandle(att.path)) return att;
   const ready = await convertHeicAttachment(att);
   if (ready.dataBase64) {
-    const handle = await uploadBytes(creds, ready !== att ? jpegName(att.name) : att.name, Buffer.from(ready.dataBase64, 'base64'));
+    const bytes = Buffer.from(ready.dataBase64, 'base64');
+    const started = Date.now();
+    log('uploads', 'staging an attachment ahead of send', { name: att.name, bytes: bytes.length });
+    const handle = await uploadBytes(creds, ready !== att ? jpegName(att.name) : att.name, bytes);
+    log('uploads', 'staged an attachment ahead of send', { name: att.name, ms: Date.now() - started });
     return { name: att.name, ...(ready.mime ? { mime: ready.mime } : {}), path: handle };
   }
   if (!ready.path) return att;

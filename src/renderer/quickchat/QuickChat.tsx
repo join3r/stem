@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Sparkles, SquarePen, PanelRight, Globe, NotebookPen, Check, Zap, X, Plug, PlugZap, AppWindow, Plus, Minus, ShieldAlert } from 'lucide-react';
 import type { ModelSummary, QuickChatMini, QuickChatSettings, QuickChatTabs, QuickChatWindow, TurnAttachment, WindowMcpSuggestion } from '../../shared/types';
 import { ChatView } from '../chat/ChatView';
@@ -24,7 +24,19 @@ import {
 } from '../session/turns';
 import { useThreadStates } from '../session/store';
 import { useWebSearch } from '../webSearch';
-import { prepareWindowPicture, windowPictureAttachments } from './windowPicture';
+import { createPictureStager, type PictureStager } from './pictureStaging';
+import { windowPictureAttachments } from './windowPicture';
+
+// The chip's picture is re-encoded smaller (windowPicture.ts) and goes up to a
+// remote server while the question is typed (pictureStaging.ts); one stager per
+// overlay window.
+const UPLOADING_PICTURE = 'Uploading the window picture…';
+
+const pictureStager: PictureStager = createPictureStager({
+  prepare: windowPictureAttachments,
+  stage: (att) => window.stem.stageQuickChatPicture(att),
+  discard: (att) => window.stem.discardStagedAttachment(att)
+});
 
 // The overlay only ever shows one conversation, so its slice lives under a single
 // fixed key in the shared session store (the real thread id is tracked separately
@@ -76,8 +88,18 @@ export function QuickChat() {
   // "Ask about this window": the window the user summoned from, shown as a chip
   // until it goes out with the first prompt or the user removes it.
   const [windowChip, setWindowChip] = useState<QuickChatWindow | null>(null);
-  // Its picture is re-encoded smaller while the user types (see windowPicture.ts).
-  useEffect(() => prepareWindowPicture(windowChip), [windowChip]);
+  // Its picture is encoded and starts uploading as soon as it shows; a retaken or removed
+  // picture drops the upload that was for the old one.
+  useEffect(() => pictureStager.show(windowChip), [windowChip]);
+  useEffect(() => {
+    // Closing the tab or reloading: forget whatever was staged and not sent.
+    const dispose = () => pictureStager.dispose();
+    window.addEventListener('pagehide', dispose);
+    return () => {
+      window.removeEventListener('pagehide', dispose);
+      dispose();
+    };
+  }, []);
   // The window this overlay session was summoned for, kept after the chip goes
   // out with a prompt: ⌘N starts a fresh question about the same window, the
   // way main keeps the panel docked beside it. A plain summon that resets forgets it.
@@ -380,7 +402,15 @@ export function QuickChat() {
   );
 
   const onInterrupt = useCallback(async () => {
-    await interruptActiveTurn(core, { pendingKey: QC_KEY });
+    await interruptActiveTurn(core, {
+      pendingKey: QC_KEY,
+      // A send still waiting for its window picture's upload is stopped in main,
+      // before any turn exists (and the upload is discarded there).
+      interrupt: async (turnId) => {
+        if (await window.stem.cancelQuickChatStart(turnId)) return;
+        await window.stem.interruptTurn(turnId);
+      }
+    });
   }, [core]);
 
   const onRetry = useCallback(
@@ -594,15 +624,26 @@ export function QuickChat() {
     }
     setInput('');
     const chip = windowChip;
-    setWindowChip(null);
     if (!chip) {
+      setWindowChip(null);
       onSend(text, []);
       return;
     }
+    // Taken before the chip goes, so dropping the chip does not discard the
+    // upload this send is about to use.
+    const taken = pictureStager.take(chip);
+    setWindowChip(null);
     // The picture goes as an ordinary image attachment (so the chat shows what
-    // was asked about); main adds the window's text by its id.
-    // Encoding started when the chip showed, so this is normally already done.
-    void windowPictureAttachments(chip).then((picture) => onSend(text, picture, chip.windowId));
+    // was asked about); main sends the upload staged for it instead of the bytes
+    // and adds the window's text by its id.
+    void taken.then(({ attachments, uploading }) => {
+      void onSend(text, attachments, chip.windowId);
+      if (!uploading) return;
+      // Sent before the picture finished uploading: say what the wait is.
+      const label = UPLOADING_PICTURE;
+      updateChatState((s) => (s.running ? { ...s, activity: label } : s));
+      void uploading.then(() => updateChatState((s) => (s.activity === label ? { ...s, activity: null } : s)));
+    });
   }
 
   const fastTier = selectedModel?.serviceTiers.find((t) => t.id === 'priority');
@@ -976,6 +1017,8 @@ function WindowChip({
 }) {
   const [busy, setBusy] = useState(false);
   const [offerError, setOfferError] = useState<string | null>(null);
+  useSyncExternalStore(pictureStager.subscribe, pictureStager.version);
+  const upload = pictureStager.status();
   const noScreen = chip.missing.includes('screen');
   const noText = chip.missing.includes('accessibility');
   const name = chip.title && chip.title !== chip.app ? `${chip.app} — ${chip.title}` : chip.app;
@@ -1011,7 +1054,14 @@ function WindowChip({
         )}
         <span className="qc-chip-text">
           <strong title={name}>{name}</strong>
-          <small>{what}</small>
+          {upload?.state === 'failed' ? (
+            // The early upload failed; Send carries the bytes the old way.
+            <small className="qc-chip-upload-error" title={upload.error}>
+              Picture didn't upload ahead ({upload.error}). It will go with the question.
+            </small>
+          ) : (
+            <small>{what}</small>
+          )}
         </span>
         {grant && (
           <button type="button" className="qc-chip-btn" onClick={() => void window.stem.openQuickChatPrivacy(grant)}>

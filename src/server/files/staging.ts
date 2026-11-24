@@ -14,12 +14,14 @@
 // the uuid is checked against a fixed shape, so no handle a client invents can
 // name a path outside this root.
 //
-// Nothing here consumes a handle. Staged bytes are removed by AGE and nothing
-// else (see sweepStagedUploads): a turn can be retried, an upload can be
-// abandoned half way, and a store where "it worked the first time" is the whole
-// difference is a store that fails in the least reproducible way possible. The
-// cost is that an abandoned upload occupies disk until the sweep catches it,
-// which is what the TTL is for.
+// Nothing here consumes a handle. Staged bytes are removed by AGE (see
+// sweepStagedUploads): a turn can be retried, an upload can be abandoned half
+// way, and a store where "it worked the first time" is the whole difference is
+// a store that fails in the least reproducible way possible. The cost is that an
+// abandoned upload occupies disk until the sweep catches it, which is what the
+// TTL is for. The one other way out is a client that staged something ahead of
+// time and knows it never used it (discardStagedUpload): Quick Chat uploads the
+// window picture while the question is typed, and most summons end unsent.
 
 import { createWriteStream } from 'node:fs';
 import { mkdir, readdir, rm, stat, utimes } from 'node:fs/promises';
@@ -155,6 +157,27 @@ export async function resolveUploadHandle(handle: string): Promise<string | null
     // null, which callers already treat like any unreadable path.
     return null;
   }
+}
+
+/**
+ * Forget one staged upload now, for a client that staged it ahead of time and
+ * knows it never used it. True when something was removed. A malformed handle,
+ * one already gone, or one still being written removes nothing — a write in
+ * flight cleans up after itself if it fails, and the sweep has it otherwise.
+ */
+export async function discardStagedUpload(handle: string): Promise<boolean> {
+  if (!isUploadHandle(handle)) return false;
+  const id = handle.slice(HANDLE_PREFIX.length);
+  if (!HANDLE_ID.test(id) || activeUploads.has(id)) return false;
+  const dir = join(uploadStagingRoot(), id);
+  try {
+    await stat(dir);
+  } catch {
+    return false; // quiet: never staged, or already swept
+  }
+  await rm(dir, { recursive: true, force: true });
+  log('uploads', 'discarded an unused upload');
+  return true;
 }
 
 /**

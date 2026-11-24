@@ -18,7 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ipcMain } from '../electron-stub';
 import { registerServer } from '../../src/server/ipc';
 import { dispatchLocal, serverChannels } from '../../src/server/ipc/guard';
-import { stageUpload } from '../../src/server/files/staging';
+import { discardStagedUpload, resolveUploadHandle, stageUpload } from '../../src/server/files/staging';
 import { resolveDownload } from '../../src/server/startup/transport';
 import { hashEquals, hashToken, requestOriginProblem } from '../../src/server/transport/auth';
 import {
@@ -81,6 +81,7 @@ beforeAll(async () => {
     // startTransport wires them — the point of the two file routes is what they
     // are connected to, and a fake on either end would test the plumbing only.
     stageUpload,
+    discardUpload: discardStagedUpload,
     openDownload: resolveDownload
   });
   base = `http://127.0.0.1:${server.port}`;
@@ -339,6 +340,26 @@ describe('big answers', () => {
     const res = await rpc({ channel: 'mail:list', args: [] });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, result: big });
+  });
+});
+
+describe('DELETE /upload', () => {
+  it('forgets a staged upload, behind the token', async () => {
+    const posted = await fetch(`${base}/upload?name=window.jpg`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' },
+      body: 'jpeg'
+    });
+    const { handle } = ((await posted.json()) as { result: { handle: string } }).result;
+    const url = `${base}/upload?handle=${encodeURIComponent(handle)}`;
+
+    expect((await fetch(url, { method: 'DELETE' })).status).toBe(401);
+    expect(await resolveUploadHandle(handle)).toBeTruthy();
+
+    const res = await fetch(url, { method: 'DELETE', headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, result: { removed: true } });
+    expect(await resolveUploadHandle(handle)).toBeNull();
   });
 });
 

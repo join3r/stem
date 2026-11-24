@@ -4,10 +4,13 @@ import { mkdtemp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setServerFileActions } from '../context-menu';
-import { handleLocal } from '../ipc-bridge';
+import { handleLocal, handleLocalFrom } from '../ipc-bridge';
+import { quickChatPictures, setStagedPictureDiscard } from '../quickchat/staged-pictures';
+import { log } from '../../server/log';
 import { openFilesItem, openLink } from '../open-link';
 import { filesPlaceRel, isSafeRel, SCRATCH_PREFIX } from '../../shared/files-links';
 import { ensureFilesRoot, filePathWithin } from '../../server/files/store';
+import { isUploadHandle } from '../../server/files/staging';
 import { imagePreviewDataUrl, imagePreviewFromBytes } from '../../server/pi/attachments';
 import { connectedFolderPath } from '../../server/workspace/connected-folders';
 import { sampleFolder } from '../../server/connected-folders/sample';
@@ -15,7 +18,7 @@ import { workspaceRoot } from '../../server/workspace/paths';
 import { exportState } from '../../server/workspace/state-transfer';
 import { readClientIdentity, storedServerUrl } from '../client-store';
 import { cancelDictation, dictationAudio, dictationLanguages, startDictation, stopDictation } from '../dictation';
-import { downloadFile } from '../file-transfer';
+import { discardUpload, downloadFile } from '../file-transfer';
 import { stageAttachment } from '../proxy';
 import { markReleaseNotesRead, releaseNotesSnapshot } from '../release-notes';
 import { downloadsDir, saveAudioToDownloads, saveImageToDownloads } from '../save-image';
@@ -412,6 +415,27 @@ export function registerLocalIpc(deps: LocalIpcDeps): void {
   handleLocal('attachments:stage', (_e, att: TurnAttachment): Promise<TurnAttachment> | TurnAttachment =>
     deps.connection().remote ? stageAttachment(deps.credentials(), att) : att
   );
+  // Quick Chat stages the window picture while the question is typed; a picture
+  // retaken, removed or never sent is forgotten on the server at once rather
+  // than left for the hour-long age sweep.
+  async function discardStaged(att: TurnAttachment): Promise<void> {
+    if (!deps.connection().remote || !att?.path || !isUploadHandle(att.path)) return;
+    const removed = await discardUpload(deps.credentials(), att.path);
+    log('uploads', 'discarded an unsent staged attachment', { name: att.name, removed });
+  }
+  handleLocal('attachments:discard', (_e, att: TurnAttachment): Promise<void> => {
+    quickChatPictures.release(att);
+    return discardStaged(att);
+  });
+  // Quick Chat's window picture, staged while the question is typed. Main holds
+  // the handle for the calling panel: a panel closed unsent has no page left to
+  // discard it, so main does (see quickchat/staged-pictures.ts).
+  setStagedPictureDiscard(discardStaged);
+  handleLocalFrom('quickchat:stagePicture', (sender, att: TurnAttachment): Promise<TurnAttachment> | TurnAttachment => {
+    if (!deps.connection().remote) return att;
+    const upload = (a: TurnAttachment) => stageAttachment(deps.credentials(), a);
+    return sender ? quickChatPictures.stage(sender, att, upload) : upload(att);
+  });
   async function downloadAndReveal(rel: string): Promise<string> {
     const saved = await downloadFile(deps.credentials(), rel, downloadsDir());
     // Opening a Finder window is the one part of this a test run must not do:

@@ -5600,6 +5600,15 @@ export interface StemApi {
    * an upload handle); unchanged when the server shares this disk.
    */
   stageAttachment(att: TurnAttachment): Promise<TurnAttachment>;
+  /** Forget an attachment staged by stageAttachment that never went out; a no-op for anything else. */
+  discardStagedAttachment(att: TurnAttachment): Promise<void>;
+  /**
+   * stageAttachment for Quick Chat's window picture: main also holds the handle
+   * for the calling panel and discards it if the panel closes before it is sent.
+   */
+  stageQuickChatPicture(att: TurnAttachment): Promise<TurnAttachment>;
+  /** Stop a Quick Chat send still waiting for its picture's upload; false when it is not waiting. */
+  cancelQuickChatStart(turnId: string): Promise<boolean>;
   /** Reply into a conversation (resumes the driver persona with full context). */
   replyMail(
     conversationId: string,

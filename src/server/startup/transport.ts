@@ -8,7 +8,7 @@ import { OUTBOX_PREFIX, outboxTake } from '../files/outbox';
 import { scratchDownload } from '../exec/scratch';
 import { SCRATCH_PREFIX } from '../../shared/files-links';
 import { liveTurnSnapshot } from '../live-turns';
-import { stageUpload, startStagingSweeper, stopStagingSweeper } from '../files/staging';
+import { discardStagedUpload, stageUpload, startStagingSweeper, stopStagingSweeper } from '../files/staging';
 import { dispatchLocal, serverChannels } from '../ipc/guard';
 import { log } from '../log';
 import { resolveDevice } from '../transport/auth';
@@ -219,6 +219,7 @@ export async function startTransport(cfg: TransportConfig): Promise<TransportEnd
       return { deviceId: minted.device.id, token: minted.token };
     },
     stageUpload,
+    discardUpload: discardStagedUpload,
     openDownload: resolveDownload,
     // What a client is told the instant it connects. A turn that kept running
     // while it was away is otherwise indistinguishable from one that finished

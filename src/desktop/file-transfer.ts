@@ -145,6 +145,30 @@ async function upload(
   return handle;
 }
 
+/**
+ * Ask the server to forget a staged upload this client never used. Best
+ * effort: a server without the route (older than this client), a network
+ * error or a handle already swept all leave the age sweep to collect it, so
+ * nothing here throws.
+ */
+export async function discardUpload(creds: ServerCredentials, handle: string): Promise<boolean> {
+  try {
+    const url = new URL(`${creds.url.replace(/\/$/, '')}/upload`);
+    url.searchParams.set('handle', handle);
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${creds.token}` },
+      signal: AbortSignal.timeout(30_000)
+    });
+    if (!res.ok) return false;
+    const body = (await res.json().catch(() => null)) as { result?: { removed?: unknown } } | null;
+    return body?.result?.removed === true;
+  } catch {
+    // quiet: see above — the sweep is the fallback, and nobody is waiting on this.
+    return false;
+  }
+}
+
 /** Each segment encoded on its own, so the slashes in `rel` stay slashes. */
 function encodeRelPath(rel: string): string {
   return rel.split('/').map(encodeURIComponent).join('/');

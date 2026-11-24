@@ -12,6 +12,7 @@ import { readFile, utimes } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import {
+  discardStagedUpload,
   isUploadHandle,
   resolveUploadHandle,
   stageUpload,
@@ -46,6 +47,19 @@ afterEach(() => {
 });
 
 describe('staged uploads', () => {
+  it('forgets an upload the client never used, and nothing else', async () => {
+    const kept = await upload('keep.jpg', 'k');
+    const dropped = await upload('drop.jpg', 'd');
+    expect(await discardStagedUpload(dropped.handle)).toBe(true);
+    expect(await resolveUploadHandle(dropped.handle)).toBeNull();
+    expect(await resolveUploadHandle(kept.handle)).toBeTruthy();
+    // Already gone, malformed, or shaped like an escape: nothing to remove.
+    expect(await discardStagedUpload(dropped.handle)).toBe(false);
+    expect(await discardStagedUpload('stem-upload:../../outside')).toBe(false);
+    expect(await discardStagedUpload(join(outside, 'secret.txt'))).toBe(false);
+    expect(readdirSync(outside)).toEqual(['secret.txt']);
+  });
+
   it('round-trips bytes under the name they were sent with', async () => {
     const staged = await upload('cake.pdf', 'chocolate');
     expect(staged.name).toBe('cake.pdf');
