@@ -92,6 +92,13 @@ interface FakeBackend {
   steering: boolean;
   /** How long steerTurn takes to answer (a slow backend). */
   steerDelayMs: number;
+  /** Threads whose late run the router asked to abort (abortLateRun). */
+  lateAborts: string[];
+  /**
+   * pi waking the agent on a thread after its turn settled (an extension
+   * continuation): `start` announces the run, `settle` ends it with its answer.
+   */
+  late: { start(threadId: string): void; settle(threadId: string, text: string, aborted?: boolean): void };
 }
 
 function fakeBackend(): FakeBackend {
@@ -106,7 +113,18 @@ function fakeBackend(): FakeBackend {
     steers: [],
     steersRead: true,
     steering: true,
-    steerDelayMs: 0
+    steerDelayMs: 0,
+    lateAborts: [],
+    late: {
+      start: (threadId) =>
+        emitter.emit('event', { method: 'thread/lateRun', params: { threadId, turnId: '', mail: true }, receivedAt: Date.now() }),
+      settle: (threadId, text, aborted) =>
+        emitter.emit('event', {
+          method: 'thread/lateRunSettled',
+          params: { threadId, turnId: '', mail: true, text, ...(aborted ? { aborted: true } : {}) },
+          receivedAt: Date.now()
+        })
+    }
   };
   const liveTurns = new Set<string>();
   let nextThread = 0;
@@ -167,6 +185,10 @@ function fakeBackend(): FakeBackend {
       return id;
     },
     steerConsumed: () => fake.steersRead,
+    abortLateRun: (threadId: string) => {
+      fake.lateAborts.push(threadId);
+      return true;
+    },
     listModels: async () => [{ id: 'e2e/stem-e2e-model', isDefault: true }],
     readThread: async (threadId: string) => ({
       title: 't',
@@ -1553,6 +1575,111 @@ describe('progress questions mid-work', () => {
     await vi.waitFor(async () => expect((await readMail()).items.some((i) => i.body === 'three')).toBe(true));
     expect(asked).toHaveLength(1);
     expect((await readMail()).items.some((i) => i.statusReply)).toBe(false);
+  });
+});
+
+describe('late answers after the delivery settled', () => {
+  // The 2026-09-01 incident: a delivery's run failed (Codex rejected an
+  // oversized request) and the router mailed "run failed"; then the web-access
+  // extension's background fetch woke the agent, which compacted and wrote the
+  // real answer ~2.5 min later — and it stayed in the session file, unmailed.
+  async function failedDelivery() {
+    const fake = fakeBackend();
+    const router = makeRouter(fake);
+    fake.script = { mode: 'failed', error: 'input exceeds the context window' };
+    const { conversations } = await router.compose({ to: ['verifier'], subject: 's', body: 'verify this' });
+    const mail = await settledMail();
+    expect(mail.items[1].body).toContain('run failed');
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('failed'));
+    return { fake, router, id: conversations[0].id, threadId: mail.conversations[0].sessions.verifier };
+  }
+
+  it('delivers the answer of a run that finished after its delivery failed, labeled late, once', async () => {
+    const { fake, id, threadId } = await failedDelivery();
+    fake.late.start(threadId);
+    // The run is visible as work, so the user can see it and Stop it.
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('working'));
+    fake.late.settle(threadId, 'Verified: the claim holds.');
+    const mail = await vi.waitFor(async () => {
+      const m = await readMail();
+      expect(m.items).toHaveLength(3);
+      expect(m.conversations[0].status).toBe('idle');
+      return m;
+    });
+    expect(mail.items[2]).toMatchObject({ from: 'verifier', to: ['user'], body: 'Verified: the claim holds.', late: true });
+    expect(mail.items[2].stale).toBeUndefined();
+    expect(mail.conversations[0].id).toBe(id);
+    // The same answer reported again (a second continuation ending on it) is
+    // not mailed twice.
+    fake.late.start(threadId);
+    fake.late.settle(threadId, 'Verified: the claim holds.');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const after = await readMail();
+    expect(after.items).toHaveLength(3);
+    expect(after.conversations[0].status).toBe('idle');
+    expect(fake.lateAborts).toEqual([]);
+  });
+
+  it('a late run that writes nothing leaves the conversation failed', async () => {
+    const { fake, threadId } = await failedDelivery();
+    fake.late.start(threadId);
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('working'));
+    fake.late.settle(threadId, '');
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('failed'));
+    expect((await readMail()).items).toHaveLength(2);
+  });
+
+  it('after Stop, a late run is aborted as it starts and its answer dropped', async () => {
+    const fake = fakeBackend();
+    const router = makeRouter(fake);
+    const hold = deferred();
+    fake.scriptsByPersona.verifier = [{ mode: 'ok', reply: 'never lands', bridge: () => hold.promise }];
+    const { conversations } = await router.compose({ to: ['verifier'], subject: 's', body: 'go' });
+    const id = conversations[0].id;
+    await vi.waitFor(() => expect(fake.starts).toHaveLength(1));
+    expect(await router.stopConversation(id)).toEqual({ stopped: true });
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('aborted'));
+    const threadId = (await readMail()).conversations[0].sessions.verifier;
+    fake.late.start(threadId);
+    await vi.waitFor(() => expect(fake.lateAborts).toEqual([threadId]));
+    fake.late.settle(threadId, 'an answer written after Stop');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const mail = await readMail();
+    expect(mail.items.map((i) => i.body)).toEqual(['go']);
+    expect(mail.conversations[0].status).toBe('aborted');
+    hold.resolve();
+  });
+
+  it('Stop reaches a late run going after a failed delivery', async () => {
+    const { fake, router, id, threadId } = await failedDelivery();
+    fake.late.start(threadId);
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('working'));
+    expect(await router.stopConversation(id)).toEqual({ stopped: true });
+    expect(fake.lateAborts).toEqual([threadId]);
+    await vi.waitFor(async () => expect((await readMail()).conversations[0].status).toBe('aborted'));
+    // pi still reports what the aborted run had written: dropped.
+    fake.late.settle(threadId, 'half an answer', true);
+    fake.late.settle(threadId, 'half an answer');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const mail = await readMail();
+    expect(mail.items).toHaveLength(2);
+    expect(mail.conversations[0].status).toBe('aborted');
+  });
+
+  it('ignores a late run after a delivery that answered, and on threads no conversation owns', async () => {
+    const fake = fakeBackend();
+    const router = makeRouter(fake);
+    await router.compose({ to: ['verifier'], subject: 's', body: 'q' });
+    const mail = await settledMail();
+    const threadId = mail.conversations[0].sessions.verifier;
+    fake.late.start(threadId);
+    fake.late.settle(threadId, 'a follow-up nobody asked for');
+    fake.late.start('some-chat-thread');
+    fake.late.settle('some-chat-thread', 'chat text');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const after = await readMail();
+    expect(after.items).toHaveLength(2);
+    expect(after.conversations[0].status).toBe('idle');
   });
 });
 

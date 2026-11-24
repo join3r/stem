@@ -3587,6 +3587,14 @@ export interface MailItem {
    */
   stale?: boolean;
   /**
+   * Persona→user only: written after this persona's run had already been
+   * reported failed — pi woke the agent again on its own (an extension
+   * continuation) and it finished the work with no delivery waiting. The
+   * renderer badges it so it reads as the answer that came after the
+   * "run failed" notice, not a fresh turn.
+   */
+  late?: boolean;
+  /**
    * Persona↔persona only: this mail reached a persona that had already given
    * its answer for the wave (the driver had answered the user, or a lead had
    * reported back), so it was filed here instead of starting another turn.

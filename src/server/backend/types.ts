@@ -426,6 +426,12 @@ export interface ChatBackend extends EventEmitter {
    * message an ordinary delivery.
    */
   steerConsumed?(steerId: string): boolean;
+  /**
+   * Stop a run pi started on this thread on its own after its turn settled
+   * (an extension continuation; see `thread/lateRun`). False when no such run
+   * is going there. Absent = the backend has no late runs.
+   */
+  abortLateRun?(threadId: string): boolean;
   listModels(): Promise<ModelSummary[]>;
 
   // recall seam (one-shot completion used by Stem Recall distillation).

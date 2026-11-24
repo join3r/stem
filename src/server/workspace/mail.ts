@@ -108,6 +108,7 @@ function coerceItem(raw: unknown): MailItem | null {
   if (subject) item.subject = subject;
   if (typeof r.result === 'string' && r.result) item.result = r.result;
   if (r.stale === true) item.stale = true;
+  if (r.late === true) item.late = true;
   if (r.filed === true) item.filed = true;
   if (r.statusQuery === true) item.statusQuery = true;
   if (r.statusReply === true) item.statusReply = true;

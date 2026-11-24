@@ -258,6 +258,7 @@ struct MailItem: Codable, Hashable, Identifiable {
     var at: Double
     var subject: String?
     var stale: Bool?
+    var late: Bool?
     /// Persona↔persona mail that reached a persona after it had answered: filed, no turn started.
     var filed: Bool?
     /// A progress question asked mid-work, answered on the spot instead of delivered.

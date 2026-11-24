@@ -656,6 +656,92 @@ describe('pi RPC failure handling', () => {
     expect(ran).toBe(true);
   });
 
+  describe('a run pi starts on its own after the turn settled', () => {
+    // The 2026-09-01 incident: a mail turn failed (Codex rejected an oversized
+    // request), the delivery settled failed, then the web-access extension's
+    // background fetch woke the agent (sendMessage triggerTurn → a fresh
+    // agent_start … agent_settled with no Stem turn behind it). The agent
+    // compacted and wrote the real answer, which reached nobody.
+    const assistant = (text: string, stopReason = 'stop') => ({
+      type: 'message_end',
+      message: { role: 'assistant', content: [{ type: 'text', text }], stopReason }
+    });
+    type Internal = { onPiEvent: (worker: FakeWorker, event: Record<string, unknown>) => void };
+
+    async function failedMailTurn() {
+      const { runtime } = await tempRuntime();
+      const events: Array<{ method: string; params?: Record<string, unknown> }> = [];
+      runtime.on('event', (event) => events.push(event));
+      const worker = workerOf(runtime);
+      const internal = runtime as unknown as Internal;
+      worker.activeThreadId = 'mail-thread';
+      const turn = newTurnContext('mail-thread', 'turn1');
+      turn.isMail = true;
+      worker.currentTurn = turn;
+      worker.gate.claimTurn();
+      internal.onPiEvent(worker, { type: 'agent_start' });
+      internal.onPiEvent(worker, {
+        type: 'message_end',
+        message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'request rejected by the provider (400)' }
+      });
+      internal.onPiEvent(worker, { type: 'agent_end' });
+      internal.onPiEvent(worker, { type: 'agent_settled' });
+      expect(events.some((e) => e.method === 'turn/failed')).toBe(true);
+      expect(worker.currentTurn).toBeNull();
+      return { runtime, worker, internal, events };
+    }
+
+    it('reports the late run and its final answer on the thread', async () => {
+      const { internal, worker, events } = await failedMailTurn();
+      internal.onPiEvent(worker, { type: 'agent_start' });
+      internal.onPiEvent(worker, assistant('Checking the fetched page.', 'toolUse'));
+      internal.onPiEvent(worker, { type: 'compaction_end' });
+      internal.onPiEvent(worker, assistant('Verified: the claim holds.'));
+      internal.onPiEvent(worker, { type: 'agent_end' });
+      internal.onPiEvent(worker, { type: 'agent_settled' });
+
+      const started = events.filter((e) => e.method === 'thread/lateRun');
+      expect(started).toHaveLength(1);
+      expect(started[0].params).toMatchObject({ threadId: 'mail-thread', turnId: 'turn1', mail: true });
+      const late = events.filter((e) => e.method === 'thread/lateRunSettled');
+      expect(late).toHaveLength(1);
+      expect(late[0].params).toMatchObject({
+        threadId: 'mail-thread',
+        turnId: 'turn1',
+        mail: true,
+        text: 'Verified: the claim holds.'
+      });
+    });
+
+    it('reports nothing for a late run that was aborted or wrote no text', async () => {
+      const { internal, worker, events } = await failedMailTurn();
+      internal.onPiEvent(worker, { type: 'agent_start' });
+      internal.onPiEvent(worker, assistant('half an answer'));
+      internal.onPiEvent(worker, { type: 'agent_end' });
+      internal.onPiEvent(worker, { type: 'agent_settled', aborted: true });
+      internal.onPiEvent(worker, { type: 'agent_start' });
+      internal.onPiEvent(worker, { type: 'agent_end' });
+      internal.onPiEvent(worker, { type: 'agent_settled' });
+      const settled = events.filter((e) => e.method === 'thread/lateRunSettled').map((e) => e.params);
+      expect(settled).toEqual([
+        { threadId: 'mail-thread', turnId: 'turn1', mail: true, text: '', aborted: true },
+        { threadId: 'mail-thread', turnId: 'turn1', mail: true, text: '' }
+      ]);
+    });
+
+    it('abortLateRun aborts a late run on that thread only', async () => {
+      const { runtime, internal, worker } = await failedMailTurn();
+      const sent: unknown[] = [];
+      worker.proc = { send: (command) => sent.push(command) };
+      const late = runtime as unknown as { abortLateRun(threadId: string): boolean };
+      expect(late.abortLateRun('mail-thread')).toBe(false); // nothing running yet
+      internal.onPiEvent(worker, { type: 'agent_start' });
+      expect(late.abortLateRun('other-thread')).toBe(false);
+      expect(late.abortLateRun('mail-thread')).toBe(true);
+      expect(sent).toEqual([{ type: 'abort' }]);
+    });
+  });
+
   describe('steering mail into a live turn', () => {
     type SteerInternal = {
       onPiEvent: (worker: FakeWorker, event: Record<string, unknown>) => void;

@@ -455,7 +455,7 @@ interface ContentBlock {
   text?: string;
 }
 
-interface PiMessage {
+export interface PiMessage {
   role?: string;
   content?: ContentBlock[] | string;
   stopReason?: string;
@@ -660,7 +660,7 @@ function toolDetail(ev: PiEvent): string | undefined {
 // here (message_end), which is what recall capture, chat search, and the settled
 // bubble consume. Streaming deltas stay raw — a marker can split across delta
 // boundaries, so the renderer strips the ACCUMULATED text at render time instead.
-function textOf(content: ContentBlock[] | string | undefined): string {
+export function textOf(content: ContentBlock[] | string | undefined): string {
   if (typeof content === 'string') return stripCiteMarkers(content);
   if (!Array.isArray(content)) return '';
   return stripCiteMarkers(

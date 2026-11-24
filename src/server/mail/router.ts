@@ -17,6 +17,7 @@ import { attachmentPreviews, storeMailFiles } from '../pi/attachments';
 import { mailFilePath } from '../interstem/mail-files';
 import * as activity from '../activity';
 import { degrade } from '../degrade';
+import { log } from '../log';
 import { noteTurnStart } from '../live-turns';
 import { getPersona, listPersonas } from '../workspace/personas';
 import { agentId, agentName, agentPersona, agentSlug, isAgentId, isPinned, MAX_AGENTS, outsidePersonas, spawnableRoles } from './agents';
@@ -374,8 +375,110 @@ export class MailRouter {
    * tell nothing). Cleared when the last delivery drains.
    */
   private readonly stopping = new Set<string>();
+  /**
+   * Threads whose last delivery settled without an answer (its run failed or
+   * ended early), by thread id: who that delivery answered, so an answer the
+   * agent writes AFTERWARDS — pi woken again by an extension continuation,
+   * no delivery left to own it — still reaches the conversation as a labeled
+   * late reply (onLateEvent). Cleared when the next delivery takes the thread.
+   * In memory, like the runs it describes: a restart kills both.
+   */
+  private readonly failedThreads = new Map<string, { conversationId: string; personaId: string; epoch: number }>();
 
-  constructor(private readonly opts: MailRouterOptions) {}
+  /**
+   * Late runs going on failed threads, by conversation: the conversation
+   * shows as working meanwhile (so Stop reaches the run), and goes back to
+   * its settled status when the run ends.
+   */
+  private readonly lateRuns = new Map<string, Set<string>>();
+
+  constructor(private readonly opts: MailRouterOptions) {
+    opts.runtime.on('event', (event: BackendEventEnvelope) => {
+      if (event.method !== 'thread/lateRun' && event.method !== 'thread/lateRunSettled') return;
+      void this.onLateEvent(event).catch((error) => degrade('mail', 'left a late answer undelivered', error));
+    });
+  }
+
+  /**
+   * A run pi started on a delivery's thread after the delivery's turn had
+   * settled (`thread/lateRun`), and its end with the answer it wrote
+   * (`thread/lateRunSettled`). Which way it goes is read off the conversation:
+   *
+   * - Stopped by the user (status 'aborted', or a stop in progress): the stop
+   *   is the user's answer. The run is aborted as it starts and whatever it
+   *   still writes is dropped — a reply landing after Stop reads as Stem
+   *   ignoring the button.
+   * - Its last delivery settled as failed: the "run failed" notice went out,
+   *   but the work went on. The conversation shows as working while the run
+   *   goes, and its answer is delivered as a late reply (`late`, plus the
+   *   usual stale stamp when the user has written since) — once: a body
+   *   already in the thread from that persona is not sent again.
+   * - A live delivery owns the thread, or the last one settled with an
+   *   answer: that delivery's own routing covers it; nothing happens here.
+   */
+  private async onLateEvent(event: BackendEventEnvelope): Promise<void> {
+    const p = event.params as { threadId?: string; text?: string } | undefined;
+    const threadId = p?.threadId;
+    if (!threadId || this.liveThreads.has(threadId)) return;
+    const { conversations, items } = await readMail();
+    const conversation = conversations.find((c) => Object.values(c.sessions).includes(threadId));
+    if (!conversation) return;
+    const conversationId = conversation.id;
+    const personaId = Object.keys(conversation.sessions).find((id) => conversation.sessions[id] === threadId)!;
+    const settled = event.method === 'thread/lateRunSettled';
+    const running = this.lateRuns.get(conversationId);
+    const tracked = running?.delete(threadId) === true;
+    if (running && !running.size) this.lateRuns.delete(conversationId);
+    if (conversation.status === 'aborted' || this.stopping.has(conversationId)) {
+      if (!settled) {
+        const stopped = this.opts.runtime.abortLateRun?.(threadId) ?? false;
+        log('mail', 'stopped a late run on a stopped conversation', { conversationId, threadId, stopped });
+      } else if (p?.text) {
+        log('mail', 'dropped a late answer on a stopped conversation', { conversationId, threadId });
+      }
+      return;
+    }
+    const owner = this.failedThreads.get(threadId);
+    if (!owner || owner.conversationId !== conversationId) return;
+    if (!settled) {
+      this.lateRuns.set(conversationId, (this.lateRuns.get(conversationId) ?? new Set()).add(threadId));
+      if (!this.pending.has(conversationId)) await setConversationStatus(conversationId, 'working');
+      this.opts.onChange(conversationId);
+      return;
+    }
+    const text = p?.text?.trim();
+    // Re-checked after the read: a delivery may have taken the thread meanwhile.
+    const owned = this.liveThreads.has(threadId);
+    const duplicate = !!text && items.some((i) => i.conversationId === conversationId && i.from === personaId && i.body.trim() === text);
+    let delivered = false;
+    if (text && !owned && !duplicate) {
+      const replies = await this.agentRepliesFor(conversationId, personaId, text);
+      await appendMailItem({
+        conversationId,
+        from: personaId,
+        to: ['user'],
+        body: text,
+        ...replies,
+        late: true,
+        staleIfUserSentAfter: owner.epoch
+      });
+      delivered = true;
+      log('mail', 'delivered a late answer', { conversationId, threadId, personaId });
+    }
+    // Settle the status this run held as working — idle once the answer the
+    // failure notice said was missing has arrived, failed again otherwise. A
+    // wave in flight, or another late run still going, settles it later.
+    if (!this.pending.has(conversationId) && !this.lateRuns.has(conversationId)) {
+      const was = conversation.status;
+      const next = delivered || duplicate ? (was === 'failed' || tracked ? 'idle' : null) : tracked ? 'failed' : null;
+      if (next) {
+        await setConversationStatus(conversationId, next).catch(() => {
+          // quiet: the conversation was deleted meanwhile — no row left for a status.
+        });
+      }
+    }
+    this.opts.onChange(conversationId);
+  }
 
   /**
    * Whether a live delivery owns this thread right now. The turn-finished phone
@@ -1050,7 +1153,14 @@ export class MailRouter {
     const lane = this.lanes.get(conversationId);
     const active = [...this.activeTurns].filter(([, t]) => t.conversationId === conversationId);
     const queued = lane?.queue.length ?? 0;
-    if (!active.length && !queued && !waitDropped && !parksCancelled) return { stopped: false };
+    // A run pi woke on its own after a failed delivery (onLateEvent) is work
+    // the user can see as working, so Stop reaches it too.
+    let lateStopped = false;
+    for (const threadId of this.lateRuns.get(conversationId) ?? []) {
+      if (this.opts.runtime.abortLateRun?.(threadId)) lateStopped = true;
+    }
+    this.lateRuns.delete(conversationId);
+    if (!active.length && !queued && !waitDropped && !parksCancelled && !lateStopped) return { stopped: false };
     this.stopping.add(conversationId);
     this.stopCounts.set(conversationId, (this.stopCounts.get(conversationId) ?? 0) + 1);
     if (lane && queued) {
@@ -2206,6 +2316,7 @@ export class MailRouter {
       threadIdRef.current = runThreadId;
       work.bindThread(runThreadId);
       this.liveThreads.add(runThreadId);
+      this.failedThreads.delete(runThreadId);
       if (runThreadId !== threadId) await setConversationSession(conversationId, personaId, runThreadId);
       noteTurnStart(runThreadId, started.turnId);
 
@@ -2247,6 +2358,10 @@ export class MailRouter {
           'failed',
           epoch
         );
+        // The run is over for this delivery, not necessarily for pi: an
+        // extension continuation can wake the agent and finish the work
+        // minutes later (onLateEvent delivers that answer).
+        this.failedThreads.set(runThreadId, { conversationId, personaId, epoch });
       } else {
         // Re-read: spawn_agent may have added agents during the turn, and who
         // reports to whom is read off them.

@@ -40,7 +40,16 @@ export class PiWorker {
    * The last turn that settled on this process, so post-run auto-compaction
    * (which pi runs AFTER agent_end) can still be surfaced on its bubble.
    */
-  lastSettledTurn: { threadId: string; turnId: string } | null = null;
+  lastSettledTurn: { threadId: string; turnId: string; isMail?: boolean } | null = null;
+  /**
+   * A run pi started on its own after the last turn settled — an
+   * extension-queued continuation (web-access's background fetch landing, a
+   * `sendMessage` with triggerTurn) wakes the agent with no Stem turn behind
+   * it. Its events reach no TurnContext; this collects its final answer so
+   * agent_settled can report it (`thread/lateRunSettled`) instead of letting it
+   * live only in the session file. Null when no such run is going.
+   */
+  lateRun: { threadId: string; turnId: string; mail: boolean; text: string; aborted?: boolean } | null = null;
   /** The skills revision marker captured at turn start (in-turn write detection). */
   skillsRevAtTurnStart = '';
   /** Gated operations queued or running — the pool's "is this worker free" input. */

@@ -542,6 +542,9 @@ struct MailItemCard: View {
             if item.stale == true {
                 Text("Late reply — written before your newest message").font(.caption).foregroundStyle(.orange)
             }
+            if item.late == true {
+                Text("Late reply — finished after the run was reported failed").font(.caption).foregroundStyle(.orange)
+            }
             if item.statusReply == true {
                 Text("Live status — answered on the spot while the work carries on").font(.caption).foregroundStyle(.secondary)
             }

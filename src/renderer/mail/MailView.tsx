@@ -585,6 +585,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
           <span className="mail-fold-gist">{mailPreviewText(m.body) || (m.attachments?.length ? 'Attachments' : '')}</span>
           {exchangeChip(m.id, entry.exchange, m.from)}
           {m.stale && <span className="mail-item-stale">↩ earlier mail</span>}
+          {m.late && <span className="mail-item-stale">late reply</span>}
           {m.statusReply && <span className="mail-item-stale">live status</span>}
           <span className="mail-fold-at">{formatAt(m.at, now)}</span>
         </button>
@@ -618,6 +619,14 @@ export const MailConversationView = forwardRef<MailViewHandle, {
                 title="This landed after you had already sent a newer mail — it answers an earlier one"
               >
                 ↩ answers your earlier mail
+              </span>
+            )}
+            {m.late && (
+              <span
+                className="mail-item-stale"
+                title="The persona finished this after its run had been reported failed"
+              >
+                late reply, after the failure
               </span>
             )}
             {m.statusReply && (

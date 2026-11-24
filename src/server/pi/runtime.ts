@@ -169,7 +169,9 @@ import {
   toTurnUsage,
   type NormalizedEvent,
   type PiUsage,
+  type PiMessage,
   type SettledTurnTrace,
+  textOf,
   type TurnContext,
   type TurnTimingBreakdown
 } from './normalize';
@@ -1773,6 +1775,57 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     worker.proc.request({ type: 'steer', message: steer.message }, 10_000).catch((error) => {
       degrade('pi.steer', 'queued a mid-turn mail for the next turn instead', error);
     });
+  }
+
+  /**
+   * pi started a run with no Stem turn behind it — an extension continuation
+   * after the last turn settled (the web-access extension's background fetch
+   * landing is the one seen live). Nothing else watches it: the delivery or
+   * chat turn that owned this thread is over. Announced as `thread/lateRun`
+   * so an owner can decide its fate (the mail router stops it on a stopped
+   * conversation); its end and final answer go out at agent_settled.
+   */
+  private beginLateRun(worker: PiWorker): void {
+    const threadId = worker.activeThreadId;
+    if (!threadId) return;
+    const last = worker.lastSettledTurn?.threadId === threadId ? worker.lastSettledTurn : null;
+    worker.lateRun = { threadId, turnId: last?.turnId ?? '', mail: last?.isMail === true, text: '' };
+    log('pi', 'run started after its turn settled', { threadId, turnId: last?.turnId ?? null, mail: last?.isMail === true });
+    this.emitEvent('thread/lateRun', { threadId, turnId: last?.turnId ?? '', mail: last?.isMail === true });
+  }
+
+  /**
+   * The late run is over (agent_settled): `thread/lateRunSettled` carries its
+   * final answer — empty when it wrote none or was aborted — so the mail
+   * router can deliver it as a labeled late reply instead of it living only
+   * in the session file.
+   */
+  private settleLateRun(worker: PiWorker, aborted: boolean): void {
+    const late = worker.lateRun;
+    if (!late) return;
+    worker.lateRun = null;
+    const stopped = aborted || late.aborted === true;
+    log('pi', 'late run settled', { threadId: late.threadId, aborted: stopped, wrote: !!late.text });
+    this.emitEvent('thread/lateRunSettled', {
+      threadId: late.threadId,
+      turnId: late.turnId,
+      mail: late.mail,
+      text: stopped ? '' : late.text,
+      ...(stopped ? { aborted: true } : {})
+    });
+  }
+
+  abortLateRun(threadId: string): boolean {
+    const worker = this.workers.find((w) => w.proc && !w.currentTurn && w.lateRun?.threadId === threadId);
+    if (!worker?.lateRun) return false;
+    worker.lateRun.aborted = true;
+    log('pi.interrupt', 'late run abort requested', { threadId });
+    this.execBridge?.abortThread(threadId);
+    this.harnessBridge?.abortThread(threadId, 'The conversation was stopped.');
+    this.computerBridge?.endThread(threadId, 'The turn was stopped.');
+    this.browserBridge?.endThread(threadId, 'The turn was stopped.');
+    worker.proc?.send({ type: 'abort' });
+    return true;
   }
 
   /** Abort the streaming turn: pi's abort reaches the extension tool, but the
@@ -4408,6 +4461,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       return;
     }
     if (ev.type === 'agent_settled') {
+      this.settleLateRun(worker, ev.aborted === true);
       // THIS worker's pi is only NOW truly idle. agent_end can be followed by
       // post-run work that keeps its agent busy (auto-retry of transient provider
       // errors, context auto-compaction, extension-queued continuations) — a
@@ -4447,7 +4501,17 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       });
       return;
     }
-    if (!worker.currentTurn) return;
+    if (!worker.currentTurn) {
+      // No Stem turn is live, yet pi is running: an extension woke the agent
+      // after the last turn settled (see PiWorker.lateRun).
+      if (ev.type === 'agent_start') this.beginLateRun(worker);
+      else if (ev.type === 'message_end' && worker.lateRun) {
+        const msg = ev.message as PiMessage | undefined;
+        const text = msg?.role === 'assistant' && msg.stopReason !== 'error' && msg.stopReason !== 'aborted' ? textOf(msg.content).trim() : '';
+        if (text) worker.lateRun.text = text;
+      }
+      return;
+    }
     const turn = worker.currentTurn;
     // Memory privacy, checked off the RAW event because the normalizer truncates
     // the path to a basename and loses the directory the match needs: a read
@@ -4612,7 +4676,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       this.emitEvent('skills/changed');
     }
     worker.currentTurn = null;
-    worker.lastSettledTurn = { threadId: turn.threadId, turnId: turn.turnId };
+    worker.lastSettledTurn = { threadId: turn.threadId, turnId: turn.turnId, ...(turn.isMail ? { isMail: true } : {}) };
     const snapshot = snapshotTurnTrace(turn, now);
     this.recentTurns.push(snapshot);
     if (this.recentTurns.length > RECENT_TURNS_KEPT) this.recentTurns.shift();
