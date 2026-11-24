@@ -2,7 +2,7 @@
 // call, the check in front of every automatic change, kept versions with a
 // restore, and the rewrite from all cases. Uses a throwaway skills dir
 // (STEM_SKILLS_DIR) so the real store, cases file and bridge run on disk.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,7 +88,12 @@ function msg(over: Partial<CaseMessage> & { id: number }): CaseMessage {
 beforeEach(() => {
   rmSync(skillsDir, { recursive: true, force: true });
   mkdirSync(skillsDir, { recursive: true });
+  // The fixtures are dated 2026-11-10 and pending cases expire after 14 days
+  // against Date.now(), so pin the clock to just after the fixture turns.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-10T10:10:00Z'));
 });
+afterEach(() => vi.useRealTimers());
 afterAll(() => rmSync(skillsDir, { recursive: true, force: true }));
 
 describe('recordSkillCases', () => {
