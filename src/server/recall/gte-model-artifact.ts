@@ -1,9 +1,4 @@
 /**
- * The "Stem GTE Memory" choice in the model picker. Stored in settings, so it
- * stays fixed across model releases; the weights behind it are pinned below.
- */
-export const GTE_FACT_PILOT_ID = 'gte-memory-20260905-epoch2';
-/**
  * The release those weights come from, and the folder they download into. A
  * new release gets a new folder, so a half-finished download never mixes two
  * releases' files; the previous folder is pruned (recall/retired-models.ts).
@@ -34,7 +29,7 @@ export const GTE_MODEL_ARTIFACT: GteModelArtifact = {
   }
 };
 
-export const GTE_FACT_PILOT_FILES: Readonly<Record<string, string>> = Object.fromEntries(
+export const GTE_MEMORY_FILES: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(GTE_MODEL_ARTIFACT.files)
     .filter(([file]) => file !== 'LICENSE' && file !== 'NOTICE')
     .map(([file, { sha256 }]) => [file, sha256])

@@ -384,7 +384,7 @@ async function chooseFacts(
       // Score the whole pool (topN = pool size): the floor decides how many
       // survive, not a preset count.
       const ranked = await rr.rerank(userText, pool.map((f) => f.text), pool.length);
-      // The GTE pilot's measured policy breaks equal-logit ties by fact id,
+      // Stem GTE Memory's measured policy breaks equal-logit ties by fact id,
       // not by semantic/usage rank or a sensitivity-adjusted score.
       if (rr.factQuery) ranked.sort((a, b) => b.score - a.score || (pool[a.index]?.id ?? 0) - (pool[b.index]?.id ?? 0));
       if (getFactsGeneration() !== factsGeneration) return { facts: [], tier: 'none' };
@@ -476,9 +476,9 @@ export async function previewFacts(userText: string): Promise<{ facts: Fact[]; t
 }
 
 export interface BuildContextOptions {
-  /** Snapshot resolved for this turn; a warming pilot resolves to the normal backend. */
+  /** Snapshot resolved for this turn; a warming Stem GTE Memory resolves to the catalog reranker. */
   factReranker?: FactRerankClient | null;
-  /** Clean prior human messages from the active session branch; used only by the fact pilot. */
+  /** Clean prior human messages from the active session branch; used only by Stem GTE Memory. */
   previousUserMessages?: readonly string[];
   /** The current chat — its hits are excluded (already in context). */
   currentThreadId?: string | null;
@@ -526,7 +526,7 @@ export async function buildRecallContext(
   const factReranker = options.factReranker !== undefined ? options.factReranker : await getFactRerankClient();
   const factQuery = factReranker?.factQuery?.(userText, options.previousUserMessages ?? []) ?? userText;
   // Context belongs only to the fact trial. Episodes and folder documents keep
-  // the current-message embedding and query they used before the pilot.
+  // the current-message embedding and query they used before Stem GTE Memory.
   const getFactEmbedding = factQuery === userText ? getQueryEmbedding : makeQueryEmbedder(factQuery, timings);
 
   const factsStart = Date.now();

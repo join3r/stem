@@ -1,7 +1,7 @@
 // Generic reranker seam for Stem Recall. A true cross-encoder re-scores
 // candidate documents against the query — the precision stage after embedding
 // retrieval. The interface is backend-agnostic (the bundled model in
-// rerank-local.ts, Stem GTE Memory in gte-fact-pilot.ts), so it can be reused
+// rerank-local.ts, Stem GTE Memory in gte-memory.ts), so it can be reused
 // anywhere a query→documents ranking is needed.
 
 export interface RerankResult {

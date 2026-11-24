@@ -4615,13 +4615,20 @@ export type CustomModelResult =
 /** Curated local reranker models (specs live in server/recall/rerank-catalog.ts). */
 export type LocalRerankModelId = 'bge-reranker-v2-m3' | 'qwen3-reranker-0.6b';
 
-/** Reranker-stage settings: an exclusive mode plus the local model it runs. */
+/**
+ * Reranker-stage settings: an exclusive mode plus the one model it runs. As
+ * stored, exactly one of the two model fields is set: `factModel` for Stem GTE
+ * Memory (the default), or `localModel` for a catalog or imported model.
+ */
 export interface RerankerSettings {
   mode: RerankerMode;
-  /** Stem GTE Memory for facts and skills (the default since 0.5.2); configured/absent uses the normal reranker. */
+  /**
+   * Stem GTE Memory for facts and skills (GTE_MEMORY_ID in recall-recommended.ts).
+   * 'configured' only travels in a patch, beside the `localModel` that replaces GTE.
+   */
   factModel?: 'configured' | 'gte-memory-20260905-epoch2';
-  /** Catalog id or imported {@link CustomRerankModel} id; see EmbeddingsSettings.localModel. */
-  localModel: string;
+  /** Catalog id or imported {@link CustomRerankModel} id; unset while Stem GTE Memory is selected. */
+  localModel?: string;
 }
 
 /** Live state of the local reranker model — drives the Manage-panel status line. */

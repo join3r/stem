@@ -14,7 +14,7 @@ import { createEmbedWorkerManager, type EmbedWorkerManager } from '../recall/emb
 import { createEmbeddingsRouter, createLocalEmbeddingsClient } from '../recall/embed-local';
 import { resolveRerankSpec } from '../recall/rerank-catalog';
 import { createLocalRerankClient, createRerankRouter } from '../recall/rerank-local';
-import { createGteFactPilot } from '../recall/gte-fact-pilot';
+import { createGteMemory } from '../recall/gte-memory';
 import { GATE_CANARY, describeGateDrift, gateDrift, scoreGateCanary } from '../recall/gate-canary';
 import { GTE_MODEL_VERSION } from '../recall/gte-model-artifact';
 import { ensureGteModel } from '../recall/gte-model-download';
@@ -69,7 +69,7 @@ export async function checkGateScores(
 export interface RetrievalRuntime {
   embedManager: EmbedWorkerManager;
   scanManager: ScanWorkerManager;
-  disposeFactPilot(): void;
+  disposeGteMemory(): void;
 }
 
 /**
@@ -210,35 +210,35 @@ export function initRetrieval(deps: {
   const gteDirectory = gteOverride || join(embedModelsDir(), GTE_MODEL_VERSION);
   const factManager = !deps.e2e
     ? createEmbedWorkerManager({ spawn: spawnEmbedWorker, cacheDir: embedModelsDir }) : null;
-  const factPilot = factManager ? createGteFactPilot({
+  const gteMemory = factManager ? createGteMemory({
     directory: gteDirectory,
     manager: factManager,
     getSettings: getRetrieval,
     ...(gteOverride ? {} : { prepare: ensureGteModel }),
     onProgress() {
-      void factPilot?.status().then((value) => {
+      void gteMemory?.status().then((value) => {
         deps.emit('reranker:factStatus', value);
         trackModelStatus('models.factRerank', 'Preparing Stem GTE Memory', value.status);
       });
     },
     onFailure(error) {
-      log('retrieval', 'GTE fact pilot unavailable; recall runs without a reranker', {
+      log('retrieval', 'Stem GTE Memory unavailable; recall runs without a reranker', {
         error: error instanceof Error ? error.message : String(error)
       });
       activity.fail('models.factRerank', error, 'Experimental memory model unavailable');
-      void factPilot?.status().then((status) => deps.emit('reranker:factStatus', status));
+      void gteMemory?.status().then((status) => deps.emit('reranker:factStatus', status));
     }
   }) : null;
   if (factManager) {
     let previous = '';
     let gateChecked = false;
     factManager.onRerankStatus((status) => {
-      void factPilot?.status().then((value) => deps.emit('reranker:factStatus', value));
+      void gteMemory?.status().then((value) => deps.emit('reranker:factStatus', value));
       trackModelStatus('models.factRerank', 'Preparing experimental memory model', status);
       const key = `${status.state}:${status.error ?? ''}`;
       if (key === previous) return;
       previous = key;
-      log('retrieval', `GTE fact pilot ${status.state}`, {
+      log('retrieval', `Stem GTE Memory ${status.state}`, {
         model: status.model, scope: 'facts and skills',
         ...(status.error ? { error: status.error } : {})
       });
@@ -250,13 +250,13 @@ export function initRetrieval(deps: {
         timer.unref?.();
       }
     });
-    host().onShutdown(() => factPilot?.dispose());
+    host().onShutdown(() => gteMemory?.dispose());
   }
   const localEmbeddings = createLocalEmbeddingsClient(getRetrieval, embedManager);
   setRetrievalClients({
-    ...(factPilot ? {
-      factRerank: () => factPilot.resolve(), factStatus: () => factPilot.status(),
-      retryFactRerank: () => factPilot.retry()
+    ...(gteMemory ? {
+      factRerank: () => gteMemory.resolve(), factStatus: () => gteMemory.status(),
+      retryFactRerank: () => gteMemory.retry()
     } : {}),
     embeddings: createEmbeddingsRouter({
       getMode: async () => (await getEmbedSettings()).mode,
@@ -339,10 +339,11 @@ export function initRetrieval(deps: {
     setTimeout(() => {
       void getRetrieval().then((r) => {
         if (r.embeddings.mode === 'local') embedManager.ensure(resolveEmbedSpec(r));
-        if (r.reranker.mode === 'local' && !usesGteMemory(r)) embedManager.ensureRerank(resolveRerankSpec(r));
-        void factPilot?.resolve();
+        const rerankSpec = r.reranker.mode === 'local' && !usesGteMemory(r) ? resolveRerankSpec(r) : null;
+        if (rerankSpec) embedManager.ensureRerank(rerankSpec);
+        void gteMemory?.resolve();
       });
     }, 1_500);
   }
-  return { embedManager, scanManager, disposeFactPilot: () => factPilot?.dispose() };
+  return { embedManager, scanManager, disposeGteMemory: () => gteMemory?.dispose() };
 }

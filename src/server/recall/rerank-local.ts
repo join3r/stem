@@ -21,7 +21,7 @@ export function createLocalRerankClient(
 ): RerankClient {
   async function spec(): Promise<LocalRerankModelSpec | null> {
     const r = await getSettings();
-    // Stem GTE Memory is its own reranker (gte-fact-pilot.ts). While it is the
+    // Stem GTE Memory is its own reranker (gte-memory.ts). While it is the
     // choice, the catalog model is never loaded and never stands in for it.
     return r.reranker.mode === 'local' && !usesGteMemory(r) ? resolveRerankSpec(r) : null;
   }

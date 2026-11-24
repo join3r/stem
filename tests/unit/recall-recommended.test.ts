@@ -6,14 +6,11 @@ import { describe, expect, it } from 'vitest';
 import {
   RECALL_DEFAULTS_RELEASE,
   RECOMMENDED_EMBED_MODEL,
-  RECOMMENDED_FACT_MODEL,
-  RECOMMENDED_RERANK_MODEL,
+  GTE_MEMORY_ID,
   recallSetupStatus,
   recommendedRetrievalPatch
 } from '../../src/shared/recall-recommended';
 import { DEFAULT_LOCAL_EMBED_MODEL } from '../../src/server/recall/embed-catalog';
-import { DEFAULT_LOCAL_RERANK_MODEL } from '../../src/server/recall/rerank-catalog';
-import { GTE_FACT_PILOT_ID } from '../../src/server/recall/gte-model-artifact';
 import type { RetrievalSettings } from '../../src/shared/types';
 
 function retrieval(over: {
@@ -22,17 +19,15 @@ function retrieval(over: {
 }): RetrievalSettings {
   return {
     embeddings: { mode: 'local', localModel: RECOMMENDED_EMBED_MODEL, ...over.embeddings },
-    reranker: { mode: 'local', localModel: RECOMMENDED_RERANK_MODEL, factModel: RECOMMENDED_FACT_MODEL, ...over.reranker },
+    reranker: { mode: 'local', factModel: GTE_MEMORY_ID, ...over.reranker },
     customEmbedModels: [],
     customRerankModels: []
   };
 }
 
 describe('recall recommendation', () => {
-  it('names the catalog defaults — a fresh install is already the recommendation', () => {
+  it('names the defaults — a fresh install is already the recommendation', () => {
     expect(RECOMMENDED_EMBED_MODEL).toBe(DEFAULT_LOCAL_EMBED_MODEL);
-    expect(RECOMMENDED_RERANK_MODEL).toBe(DEFAULT_LOCAL_RERANK_MODEL);
-    expect(RECOMMENDED_FACT_MODEL).toBe(GTE_FACT_PILOT_ID);
     expect(recommendedRetrievalPatch(retrieval({}))).toBeNull();
   });
 
@@ -40,7 +35,7 @@ describe('recall recommendation', () => {
     const r = retrieval({ reranker: { factModel: undefined } });
     expect(recallSetupStatus(r)).toEqual({ embedOk: true, rerankOk: false });
     expect(recommendedRetrievalPatch(r)).toEqual({
-      reranker: { mode: 'local', factModel: RECOMMENDED_FACT_MODEL }
+      reranker: { mode: 'local', factModel: GTE_MEMORY_ID }
     });
     // An explicit "configured" is the user switching GTE off, and is still offered.
     expect(recommendedRetrievalPatch(retrieval({ reranker: { factModel: 'configured' } }))).not.toBeNull();
@@ -67,7 +62,7 @@ describe('recall recommendation', () => {
   it('patches only the stage that is off the recommendation', () => {
     const bge = retrieval({ reranker: { localModel: 'bge-reranker-v2-m3', factModel: undefined } });
     expect(recommendedRetrievalPatch(bge)).toEqual({
-      reranker: { mode: 'local', factModel: RECOMMENDED_FACT_MODEL }
+      reranker: { mode: 'local', factModel: GTE_MEMORY_ID }
     });
 
     const e5 = retrieval({ embeddings: { localModel: 'multilingual-e5-base' } });
@@ -83,7 +78,7 @@ describe('recall recommendation', () => {
     });
     expect(recommendedRetrievalPatch(old)).toEqual({
       embeddings: { mode: 'local', localModel: RECOMMENDED_EMBED_MODEL },
-      reranker: { mode: 'local', factModel: RECOMMENDED_FACT_MODEL }
+      reranker: { mode: 'local', factModel: GTE_MEMORY_ID }
     });
 
     const off = retrieval({ embeddings: { mode: 'off' }, reranker: { mode: 'off' } });

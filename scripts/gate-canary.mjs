@@ -147,7 +147,7 @@ if (!drift) {
 }
 if (!drift.ownPlatform) console.log(`No reference for ${platform}; held to the nearest one, ${drift.against}.`);
 if (drift.drifted) {
-  console.error(`The gate model's scores moved against ${drift.against}. The gate floors (gte-fact-pilot.ts) were measured on those scores: benchmark them again before this ships.`);
+  console.error(`The gate model's scores moved against ${drift.against}. The gate floors (gte-memory.ts) were measured on those scores: benchmark them again before this ships.`);
   process.exit(1);
 }
 console.log('The gate model scores as it did when its floors were measured.');

@@ -1,4 +1,4 @@
-import type { PartialRetrievalSettings, RetrievalSettings } from './types';
+import type { PartialRetrievalSettings, RerankerSettings, RetrievalSettings } from './types';
 
 // The measured-best recall setup, as one answer both the Memory tab's "Recall
 // quality" row and the post-update recommendation read from. The evidence is
@@ -32,16 +32,20 @@ export const RECOMMENDED_EMBED_MODEL = 'embeddinggemma-2';
  * Qwen3 it was measured on, which keeps working for installs that stay on it.
  */
 export const GTE_EMBED_MODELS: readonly string[] = [RECOMMENDED_EMBED_MODEL, 'qwen3-embedding-0.6b'];
-export const RECOMMENDED_RERANK_MODEL = 'qwen3-reranker-0.6b';
-export const RECOMMENDED_FACT_MODEL = 'gte-memory-20260905-epoch2';
+/**
+ * The "Stem GTE Memory" choice in the model picker. Stored in settings, so it
+ * stays fixed across model releases; the weights behind it are pinned in
+ * server/recall/gte-model-artifact.ts.
+ */
+export const GTE_MEMORY_ID = 'gte-memory-20260905-epoch2' satisfies RerankerSettings['factModel'];
 
 /**
- * Stem GTE Memory is the selected reranker. It is stored as `factModel` beside
- * the catalog reranker's `localModel` (an older shape), but when set it is the
- * only reranker: `localModel` is neither loaded nor used as a fallback.
+ * Stem GTE Memory is the selected reranker. It is stored as `factModel`, and
+ * a catalog or imported reranker as `localModel`; settings hold one or the
+ * other, never a second model to fall back on.
  */
 export function usesGteMemory(retrieval: RetrievalSettings): boolean {
-  return retrieval.reranker.mode === 'local' && retrieval.reranker.factModel === RECOMMENDED_FACT_MODEL;
+  return retrieval.reranker.mode === 'local' && retrieval.reranker.factModel === GTE_MEMORY_ID;
 }
 
 /**
@@ -76,6 +80,6 @@ export function recommendedRetrievalPatch(retrieval: RetrievalSettings): Partial
   if (embedOk && rerankOk) return null;
   const patch: PartialRetrievalSettings = {};
   if (!embedOk) patch.embeddings = { mode: 'local', localModel: RECOMMENDED_EMBED_MODEL };
-  if (!rerankOk) patch.reranker = { mode: 'local', factModel: RECOMMENDED_FACT_MODEL };
+  if (!rerankOk) patch.reranker = { mode: 'local', factModel: GTE_MEMORY_ID };
   return patch;
 }

@@ -1,6 +1,7 @@
 import type { EmbeddingsClient } from './embeddings';
 import type { RerankClient } from './rerank';
 import type { FactRerankStatus } from '../../shared/types';
+import { GTE_MEMORY_ID } from '../../shared/recall-recommended';
 
 /** Facts may add context and a cap; skill selection uses the same model with its own floor. */
 export interface FactRerankClient extends RerankClient {
@@ -44,7 +45,7 @@ export function getRerankClient(): RerankClient | null {
   return rerankClient;
 }
 
-/** Resolve once per recall build. A warming/disabled pilot uses the normal backend. */
+/** Resolve once per recall build. While Stem GTE Memory is warming up or not selected, the catalog reranker answers. */
 export async function getFactRerankClient(): Promise<FactRerankClient | null> {
   return (await factRerankResolver?.()) ?? rerankClient;
 }
@@ -57,6 +58,6 @@ export async function getSkillRerankClient(): Promise<FactRerankClient | null> {
 export async function getFactRerankStatus(): Promise<FactRerankStatus> {
   return await factStatusResolver?.() ?? {
     installed: false,
-    status: { model: 'gte-memory-20260905-epoch2', state: 'idle' }
+    status: { model: GTE_MEMORY_ID, state: 'idle' }
   };
 }

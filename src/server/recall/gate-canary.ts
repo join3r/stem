@@ -3,7 +3,7 @@ import canary from './gate-canary.json';
 // A check that the gate model still scores the way its floors were measured.
 //
 // The fact and skill gates compare a cross-encoder logit against a fixed floor
-// (gte-fact-pilot.ts). The model is 8-bit quantized, and its logits are not a
+// (gte-memory.ts). The model is 8-bit quantized, and its logits are not a
 // property of the weights alone: the same pair has scored differently
 //   - after a runtime upgrade (transformers.js 3.8.1 to 4.3.1 moved logits by
 //     up to 3.4, and the old kernels were up to 5.5 off the float model);

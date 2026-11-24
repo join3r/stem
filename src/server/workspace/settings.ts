@@ -48,8 +48,8 @@ import { DEFAULT_SCRATCH_TTL_DAYS } from '../exec/scratch';
 import { JUDGE_RULE_MAX_CHARS } from '../exec/judge-context';
 import { customModelId, DEFAULT_LOCAL_EMBED_MODEL, EMBED_CATALOG } from '../recall/embed-catalog';
 import { coerceBrowserProfiles } from '../../shared/browser-native';
-import { DEFAULT_LOCAL_RERANK_MODEL, RERANK_CATALOG } from '../recall/rerank-catalog';
-import { GTE_FACT_PILOT_ID } from '../recall/gte-model-artifact';
+import { RERANK_CATALOG } from '../recall/rerank-catalog';
+import { GTE_MEMORY_ID } from '../../shared/recall-recommended';
 import { settingsStorePath } from './paths';
 import { replaceFile } from '../replace-file';
 
@@ -166,17 +166,17 @@ const DEFAULTS: ServerSettings = {
       // On by default since the reranker became the fact-injection GATE
       // (inject.ts): without it, selection degrades to the scale-free fallback
       // tiers, which recall-bench/ measured as materially worse. The model
-      // (~1.2 GB) downloads lazily on first use; until it is ready, turns
+      // (~342 MB) downloads lazily on first use; until it is ready, turns
       // degrade gracefully rather than wait.
       mode: 'local',
-      localModel: DEFAULT_LOCAL_RERANK_MODEL,
-      // Stem GTE Memory picks facts and skills in place of the catalog reranker
-      // (whose localModel then stays unloaded): fewer wrong picks and faster than
-      // Qwen3 in the benches (docs/gte-memory-pilot.md). A
-      // fresh install gets it; a stored reranker section without the field is
-      // a user who set up recall before it existed and is offered the switch
-      // by the release popup instead (shared/recall-recommended.ts).
-      factModel: GTE_FACT_PILOT_ID
+      // Stem GTE Memory is the default reranker: fewer wrong picks and faster
+      // than Qwen3 in the benches (docs/gte-memory-pilot.md). It is not a
+      // catalog model, so it is named by `factModel` and `localModel` stays
+      // unset. A stored reranker section that names a catalog model belongs to
+      // a user who chose it (or set up recall before GTE existed); that one is
+      // kept and offered the switch by the release popup
+      // (shared/recall-recommended.ts).
+      factModel: GTE_MEMORY_ID
     },
     // Models the user brought themselves that Stem has no catalog entry for.
     // Empty on every install until somebody imports one.
@@ -288,8 +288,7 @@ function curatedRerankFloors(scoring: CustomRerankModel['scoring']): {
   minRelevantScore: number;
   factGateScore: number;
 } {
-  const donor =
-    Object.values(RERANK_CATALOG).find((s) => s.scoring === scoring) ?? RERANK_CATALOG[DEFAULT_LOCAL_RERANK_MODEL];
+  const donor = RERANK_CATALOG[scoring === 'classifier' ? 'bge-reranker-v2-m3' : 'qwen3-reranker-0.6b'];
   return { minRelevantScore: donor.minRelevantScore, factGateScore: donor.factGateScore };
 }
 
@@ -346,31 +345,28 @@ function coerceReranker(
   // The own-server mode ('remote', with its baseUrl/model/apiKey) was removed
   // in 0.6.0, and so was the pre-mode shape ({ enabled: boolean } + endpoint
   // fields) whose enabled:true meant the same. Either one lands on exactly what
-  // a fresh install gets — built-in default model and fact model — so the stage
+  // a fresh install gets — the default model — so the stage
   // nobody chose to turn off doesn't go quietly off; the endpoint fields are
   // simply not carried over. Any other explicit mode ('off' included) is
   // preserved — defaulting the gate on must not override a user who turned it off.
   const legacyServer = r.mode === 'remote' || (r.mode === undefined && r.enabled === true);
   if (legacyServer) return { ...def };
   // No reranker section at all is a first launch (or a file from before the
-  // stage existed), which takes the default fact model. A section that merely
-  // lacks the field was written by an earlier Stem for a user who had recall set
-  // up already, and an update never changes a setting the user made.
-  const factModel = raw === undefined ? def.factModel
-    : r.factModel === GTE_FACT_PILOT_ID ? r.factModel : undefined;
+  // stage existed), which takes the default. A section that names a catalog
+  // model without `factModel` was written by an earlier Stem for a user who had
+  // recall set up already, and an update never changes a setting the user made.
   const mode: RerankerMode = RERANKER_MODES.includes(r.mode as RerankerMode) ? (r.mode as RerankerMode) : def.mode;
-  return {
-    mode,
-    ...(factModel ? { factModel } : {}),
-    // Catalog ∪ imported: the set is only closed until someone brings their own
-    // weights, and an id that names neither would leave the stage pointing at a
-    // model nothing can describe.
-    localModel:
-      LOCAL_RERANK_MODELS.includes(r.localModel as LocalRerankModelId) ||
-      custom.some((m) => m.id === r.localModel)
-        ? (r.localModel as string)
-        : def.localModel
-  };
+  // Catalog ∪ imported: the set is only closed until someone brings their own
+  // weights, and an id that names neither would leave the stage pointing at a
+  // model nothing can describe.
+  const known =
+    LOCAL_RERANK_MODELS.includes(r.localModel as LocalRerankModelId) || custom.some((m) => m.id === r.localModel);
+  // Exactly one model is selected. Stem GTE Memory when the section says so,
+  // and also when it names no model Stem knows: there is one default, and no
+  // second model stands in for it. A catalog id stored beside GTE is a
+  // leftover of the older shape and is dropped.
+  if (r.factModel === GTE_MEMORY_ID || !known) return { mode, factModel: GTE_MEMORY_ID };
+  return { mode, localModel: r.localModel as string };
 }
 
 const EMBEDDINGS_MODES: readonly EmbeddingsMode[] = ['off', 'local'];
@@ -1062,11 +1058,18 @@ export function updateLocalProvider(id: LocalProviderId, patch: LocalProviderPat
 export function updateRetrievalSettings(patch: PartialRetrievalSettings): Promise<ServerSettings> {
   return enqueue(async () => {
     const cur = await readForUpdate();
+    // A patch that names a catalog model picks it: the stored Stem GTE Memory
+    // choice gives way unless the same patch asks for GTE.
+    const picksCatalogModel = patch.reranker?.localModel !== undefined && patch.reranker.factModel === undefined;
     const next = coerce({
       ...cur,
       retrieval: {
         embeddings: { ...cur.retrieval.embeddings, ...patch.embeddings },
-        reranker: { ...cur.retrieval.reranker, ...patch.reranker },
+        reranker: {
+          ...cur.retrieval.reranker,
+          ...patch.reranker,
+          ...(picksCatalogModel ? { factModel: undefined } : {})
+        },
         // Lists, so replaced wholesale or left alone — there is no field-wise
         // merge of "which models exist".
         customEmbedModels: patch.customEmbedModels ?? cur.retrieval.customEmbedModels,

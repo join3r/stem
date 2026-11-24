@@ -9,12 +9,14 @@ import { RerankUnavailableError } from './rerank';
 import { formatFactQuery } from './fact-query';
 import { GTE_EMBED_MODELS, usesGteMemory } from '../../shared/recall-recommended';
 
-import { GTE_FACT_PILOT_ID, GTE_FACT_PILOT_FILES } from './gte-model-artifact';
-export { GTE_FACT_PILOT_ID, GTE_FACT_PILOT_FILES } from './gte-model-artifact';
+import { GTE_MEMORY_FILES } from './gte-model-artifact';
+import { GTE_MEMORY_ID } from '../../shared/recall-recommended';
+export { GTE_MEMORY_FILES } from './gte-model-artifact';
+export { GTE_MEMORY_ID } from '../../shared/recall-recommended';
 
 // Unchanged by the 20261021 release: its training held fact scores to epoch2,
 // and at this floor its fact benchmarks matched epoch2's within a few percent.
-export const GTE_FACT_PILOT_FLOOR = -1.6370911598205566;
+export const GTE_FACT_FLOOR = -1.6370911598205566;
 // The skill floors belong to the 20261021 weights (gte-model-artifact.ts) and
 // were measured on 815 real turns that training never saw
 // (recall-bench/gte-skill-train-20261010, gold-v3, production query and
@@ -38,20 +40,20 @@ export const GTE_SKILL_EXAMPLE_FLOOR = -3.5;
 
 export async function verifyGteFactModel(directory: string): Promise<void> {
   if (!isAbsolute(directory)) throw new Error('The GTE fact model directory must be absolute');
-  for (const [file, expected] of Object.entries(GTE_FACT_PILOT_FILES)) {
+  for (const [file, expected] of Object.entries(GTE_MEMORY_FILES)) {
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(join(directory, file))) hash.update(chunk);
-    if (hash.digest('hex') !== expected) throw new Error(`GTE fact model does not match the measured pilot: ${file}`);
+    if (hash.digest('hex') !== expected) throw new Error(`GTE fact model does not match the pinned release: ${file}`);
   }
 }
 
 /** The installed files never override an explicit dropdown choice. */
-export function gteFactPilotEligible(r: RetrievalSettings): boolean {
+export function gteMemoryEligible(r: RetrievalSettings): boolean {
   return usesGteMemory(r)
     && r.embeddings.mode === 'local' && GTE_EMBED_MODELS.includes(r.embeddings.localModel);
 }
 
-export function createGteFactPilot(deps: {
+export function createGteMemory(deps: {
   directory: string;
   manager: EmbedWorkerManager;
   getSettings: () => Promise<RetrievalSettings>;
@@ -71,15 +73,15 @@ export function createGteFactPilot(deps: {
   let generation = 0;
   let retryWorker = false;
   const spec: LocalRerankModelSpec = {
-    id: GTE_FACT_PILOT_ID,
-    repo: GTE_FACT_PILOT_ID,
+    id: GTE_MEMORY_ID,
+    repo: GTE_MEMORY_ID,
     localPath: deps.directory,
     dtype: 'q8',
     approxSizeMB: 342,
     label: 'Stem GTE Memory',
     scoring: 'gte-scalar',
     minRelevantScore: GTE_SKILL_FLOOR,
-    factGateScore: GTE_FACT_PILOT_FLOOR
+    factGateScore: GTE_FACT_FLOOR
   };
   const ready = () => {
     const s = deps.manager.rerankStatus();
@@ -107,7 +109,7 @@ export function createGteFactPilot(deps: {
     const active = () => !disposed && run === generation;
     void (async () => {
       if (deps.prepare) {
-        const eligible = gteFactPilotEligible(await deps.getSettings());
+        const eligible = gteMemoryEligible(await deps.getSettings());
         if (!active()) return;
         if (!eligible) { started = false; preparation = undefined; return; }
         await deps.prepare(deps.directory, {
@@ -125,7 +127,7 @@ export function createGteFactPilot(deps: {
       verified = true;
       preparation = undefined;
       progressPct = undefined;
-      const eligible = gteFactPilotEligible(await deps.getSettings());
+      const eligible = gteMemoryEligible(await deps.getSettings());
       if (active() && eligible) deps.manager.ensureRerank(spec);
     })().catch((error) => {
       // quiet: active failures go to onFailure (log/activity/UI); cancelled generations no longer own the selection.
@@ -139,7 +141,7 @@ export function createGteFactPilot(deps: {
   }
   async function resolve(): Promise<FactRerankClient | null> {
     if (disposed) return null;
-    const eligible = gteFactPilotEligible(await deps.getSettings());
+    const eligible = gteMemoryEligible(await deps.getSettings());
     if (disposed) return null;
     if (!eligible) {
       retryWorker = false;
@@ -181,7 +183,7 @@ export function createGteFactPilot(deps: {
         ? { installed: !disposed && verified, downloadable: !disposed }
         : { installed: !disposed };
       if (disposed || !selected) return { ...availability, status: { model: spec.id, state: 'idle' } };
-      const error = !gteFactPilotEligible(settings)
+      const error = !gteMemoryEligible(settings)
         ? 'Stem GTE Memory requires built-in EmbeddingGemma 2 or Qwen3 Embedding 0.6B.' : verificationError;
       return {
         ...availability,

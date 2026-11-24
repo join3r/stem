@@ -1,6 +1,5 @@
 import type { LocalEmbedModelSpec } from './embed-catalog';
 import type { LocalRerankModelSpec } from './rerank-catalog';
-import { DEFAULT_LOCAL_RERANK_MODEL } from './rerank-catalog';
 import { EmbeddingsTimeoutError, type EmbedKind } from './embeddings';
 import type { RerankResult } from './rerank';
 import type { WorkerOutMessage } from './embed-worker';
@@ -110,7 +109,7 @@ export function createEmbedWorkerManager(deps: {
   let spec: LocalEmbedModelSpec | null = null;
   let rerankSpec: LocalRerankModelSpec | null = null;
   let status: LocalEmbedStatus = { model: 'multilingual-e5-small', state: 'idle' };
-  let rrStatus: LocalRerankStatus = { model: DEFAULT_LOCAL_RERANK_MODEL, state: 'idle' };
+  let rrStatus: LocalRerankStatus = { model: '', state: 'idle' };
   let lastErrorAt = 0;
   let lastRerankErrorAt = 0;
   let respawns = 0;

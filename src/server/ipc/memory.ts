@@ -28,7 +28,7 @@ import { processExplicitNote } from '../recall/note';
 import { DEFAULT_LOCAL_EMBED_MODEL, EMBED_CATALOG, resolveEmbedSpec } from '../recall/embed-catalog';
 import { importCustomModel, importLocalModels } from '../recall/embed-import';
 import { embedModelsDir } from '../workspace/paths';
-import { DEFAULT_LOCAL_RERANK_MODEL, RERANK_CATALOG, resolveRerankSpec } from '../recall/rerank-catalog';
+import { RERANK_CATALOG, resolveRerankSpec } from '../recall/rerank-catalog';
 import {
   coerceCustomModel,
   memoryRunOf,
@@ -140,10 +140,9 @@ export function registerMemoryIpc(deps: IpcDeps): void {
   registerServer('reranker:localStatus', async (): Promise<LocalRerankStatus> => {
     // Same panel-open kick as embeddings:localStatus, for the reranker model.
     const retrieval = (await readSettings()).retrieval;
-    if (!deps.e2e && retrieval.reranker.mode === 'local' && !usesGteMemory(retrieval)) {
-      deps.embedManager()?.ensureRerank(resolveRerankSpec(retrieval));
-    }
-    return deps.embedManager()?.rerankStatus() ?? { model: DEFAULT_LOCAL_RERANK_MODEL, state: 'idle' };
+    const spec = retrieval.reranker.mode === 'local' && !usesGteMemory(retrieval) ? resolveRerankSpec(retrieval) : null;
+    if (!deps.e2e && spec) deps.embedManager()?.ensureRerank(spec);
+    return deps.embedManager()?.rerankStatus() ?? { model: retrieval.reranker.localModel ?? '', state: 'idle' };
   });
   /**
    * Weights the user brought themselves, from a folder on the machine Stem runs

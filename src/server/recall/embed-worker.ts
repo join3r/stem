@@ -376,7 +376,7 @@ async function loadRerank(nextSpec: LocalRerankModelSpec, cacheDir: string): Pro
     const { AutoTokenizer, AutoModelForSequenceClassification, AutoModelForCausalLM, PreTrainedModel, env } = await import(
       '@huggingface/transformers'
     );
-    // The pilot validates these local artifacts before sending the spec. Never
+    // gte-memory.ts validates these local artifacts before sending the spec. Never
     // fall back to Hub files, relabel model_type, or purge its supplied directory.
     let cached: boolean;
     if (isGte) {

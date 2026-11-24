@@ -17,7 +17,7 @@ import type {
   CustomImportCandidate,
   CustomRerankModel
 } from '../../../../shared/types';
-import { GTE_EMBED_MODELS, RECOMMENDED_FACT_MODEL, recallSetupStatus } from '../../../../shared/recall-recommended';
+import { GTE_EMBED_MODELS, GTE_MEMORY_ID, recallSetupStatus } from '../../../../shared/recall-recommended';
 import { useRemoteServer } from '../../../hooks/useRemoteServer';
 import { useFactRerankStatus, useRetrievalHealth } from '../../../hooks/useRetrievalHealth';
 import { InfoTip } from '../../../ui/InfoTip';
@@ -59,7 +59,6 @@ const LOCAL_RERANK_MODELS: { id: LocalRerankModelId; label: string; detail: stri
   { id: 'bge-reranker-v2-m3', label: 'BGE Reranker v2 M3', detail: '~570 MB · multilingual' }
 ];
 
-const GTE_FACT_MODEL = RECOMMENDED_FACT_MODEL;
 
 /**
  * An imported model as a picker entry. Its size came off the disk it was copied
@@ -420,7 +419,7 @@ function RerankerFields({
   }
 
   const mode = value.mode;
-  const gteSelected = value.factModel === GTE_FACT_MODEL;
+  const gteSelected = value.factModel === GTE_MEMORY_ID;
   const gteEmbedding = embeddings.mode === 'local' && GTE_EMBED_MODELS.includes(embeddings.localModel);
   const gteAvailable = (factStatus?.installed === true || factStatus?.downloadable === true) && gteEmbedding;
 
@@ -459,11 +458,11 @@ function RerankerFields({
           <select
             className="ifield"
             aria-label="Local reranker model"
-            value={gteSelected ? GTE_FACT_MODEL : value.localModel}
+            value={gteSelected ? GTE_MEMORY_ID : value.localModel}
             onChange={(e) => {
               setTest(null);
-              onPatch(e.target.value === GTE_FACT_MODEL
-                ? { factModel: GTE_FACT_MODEL }
+              onPatch(e.target.value === GTE_MEMORY_ID
+                ? { factModel: GTE_MEMORY_ID }
                 : { localModel: e.target.value, factModel: 'configured' });
             }}
           >
@@ -472,7 +471,7 @@ function RerankerFields({
                 {m.label} ({m.detail})
               </option>
             ))}
-            <option value={GTE_FACT_MODEL} disabled={!gteAvailable}>
+            <option value={GTE_MEMORY_ID} disabled={!gteAvailable}>
               Stem GTE Memory (~342 MB · recommended · fastest · CS/SK/DE/EN){!gteAvailable ? ' — unavailable' : ''}
             </option>
           </select>
@@ -552,7 +551,7 @@ function recallSummary(retrieval: RetrievalSettings, maxFacts: number | undefine
   const rerank =
     retrieval.reranker.mode === 'off'
       ? 'no reranker'
-      : retrieval.reranker.factModel === GTE_FACT_MODEL
+      : retrieval.reranker.factModel === GTE_MEMORY_ID
         ? 'Stem GTE Memory'
         : LOCAL_RERANK_MODELS.find((m) => m.id === retrieval.reranker.localModel)?.label ??
           retrieval.customRerankModels.find((m) => m.id === retrieval.reranker.localModel)?.label ??

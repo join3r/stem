@@ -166,29 +166,24 @@ export const RERANK_CATALOG: Record<
   }
 };
 
-// Qwen3 since 2026-09-03: it wins the fact-injection gate on both benches
-// (bench #1 F1 0.26 vs 0.19; bench #2 it is the only gate whose floor can be
-// raised without collapsing — bge falls to F1 0.03 above −4), at the cost of
-// the skill gate, where bge measures better (0.95/0.05 vs 0.75/0.17 on the
-// golden fixture). Fact injection runs every turn; skill inlining is rarer.
-export const DEFAULT_LOCAL_RERANK_MODEL: LocalRerankModelId = 'qwen3-reranker-0.6b';
-
 /**
  * The spec for whichever local reranker the settings select — curated, or
  * synthesised when the user imported one Stem has no entry for. Same contract
  * and same reasons as resolveEmbedSpec: never index RERANK_CATALOG with a
  * settings id directly, because a custom id lands on `undefined`.
  *
+ * Null when the settings name no catalog model, which is every install on
+ * Stem GTE Memory (recall/gte-memory.ts). No other model stands in.
+ *
  * A custom entry's floors are the ones the import dialog prefilled from the
  * curated model with its scoring mode, NOT measurements of these weights — the
  * dialog says so where it asks, and `npm run eval:skill-retrieval` is how they
  * stop being a guess.
  */
-export function resolveRerankSpec(r: RetrievalSettings): LocalRerankModelSpec {
-  const catalog = RERANK_CATALOG[r.reranker.localModel as LocalRerankModelId];
+export function resolveRerankSpec(r: RetrievalSettings): LocalRerankModelSpec | null {
+  const id = r.reranker.localModel;
+  if (!id) return null;
+  const catalog = RERANK_CATALOG[id as LocalRerankModelId];
   if (catalog) return catalog;
-  const custom: LocalRerankModelSpec | undefined = r.customRerankModels.find(
-    (m) => m.id === r.reranker.localModel
-  );
-  return custom ?? RERANK_CATALOG[DEFAULT_LOCAL_RERANK_MODEL];
+  return r.customRerankModels.find((m) => m.id === id) ?? null;
 }

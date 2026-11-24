@@ -1,5 +1,5 @@
 import { eventTurnId, isSettledMethod } from '../shared/settledTurns';
-import { usesGteMemory } from '../shared/recall-recommended';
+import { GTE_MEMORY_ID, usesGteMemory } from '../shared/recall-recommended';
 import { onMailWorkChanged, recordInnerWork } from './mail/work';
 import { join } from 'node:path';
 import dns from 'node:dns';
@@ -758,8 +758,9 @@ function registerIpc(): void {
       (before.reranker.mode !== after.reranker.mode || before.reranker.localModel !== after.reranker.localModel
         || usesGteMemory(before) !== usesGteMemory(after))
     ) {
-      // GTE runs in its own worker (gte-fact-pilot.ts); choosing it unloads the catalog reranker.
-      if (after.reranker.mode === 'local' && !usesGteMemory(after)) embedManager.reconfigureRerank(resolveRerankSpec(after));
+      // GTE runs in its own worker (gte-memory.ts); choosing it unloads the catalog reranker.
+      const spec = after.reranker.mode === 'local' && !usesGteMemory(after) ? resolveRerankSpec(after) : null;
+      if (spec) embedManager.reconfigureRerank(spec);
       else if (before.reranker.mode === 'local' && !usesGteMemory(before)) embedManager.reconfigureRerank(null);
     }
     if (patch.reranker || patch.embeddings) emit('reranker:factStatus', await getFactRerankStatus());
@@ -797,14 +798,14 @@ function registerIpc(): void {
     }
     const rr = retrieval.reranker;
     if (rr.mode === 'off') return { ok: false, detail: 'Reranker is off.' };
-    if (rr.factModel === 'gte-memory-20260905-epoch2') {
+    if (rr.factModel === GTE_MEMORY_ID) {
       retryFactRerank();
-      const pilot = await getFactRerankStatus();
-      if (!pilot.installed && !pilot.downloadable) return { ok: false, detail: 'Stem GTE Memory is unavailable on this Stem host.' };
-      if (pilot.status.state === 'error') return { ok: false, detail: pilot.status.error ?? 'Stem GTE Memory failed to load.' };
-      if (pilot.status.state !== 'ready') return { ok: true, detail: 'Preparing Stem GTE Memory; wait for Ready before comparing.' };
+      const gte = await getFactRerankStatus();
+      if (!gte.installed && !gte.downloadable) return { ok: false, detail: 'Stem GTE Memory is unavailable on this Stem host.' };
+      if (gte.status.state === 'error') return { ok: false, detail: gte.status.error ?? 'Stem GTE Memory failed to load.' };
+      if (gte.status.state !== 'ready') return { ok: true, detail: 'Preparing Stem GTE Memory; wait for Ready before comparing.' };
       const client = await getFactRerankClient();
-      if (client?.modelId !== 'gte-memory-20260905-epoch2') {
+      if (client?.modelId !== GTE_MEMORY_ID) {
         return { ok: false, detail: 'Stem GTE Memory is not active. Check the selected model and try again.' };
       }
       try {
@@ -819,6 +820,7 @@ function registerIpc(): void {
     // contract as the embeddings branch above.
     if (!embedManager) return { ok: false, detail: 'Embedding worker not started yet.' };
     const spec = resolveRerankSpec(retrieval);
+    if (!spec) return { ok: false, detail: 'No reranker model is selected.' };
     embedManager.ensureRerank(spec, { force: true });
     const st = embedManager.rerankStatus();
     if (st.state === 'error') return { ok: false, detail: st.error ?? 'model failed to load' };
@@ -1297,7 +1299,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       stopScratchSweeper();
       embedManager?.dispose();
       scanManager?.dispose();
-      retrieval.disposeFactPilot();
+      retrieval.disposeGteMemory();
       closeFolderIndexes();
       // Before the transport goes: every held MCP call is waiting on a control
       // frame's answer coming back over a socket that is about to be destroyed,

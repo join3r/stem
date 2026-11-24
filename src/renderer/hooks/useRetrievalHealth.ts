@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FactRerankStatus, LocalEmbedStatus, LocalRerankStatus } from '../../shared/types';
+import { GTE_MEMORY_ID } from '../../shared/recall-recommended';
 
 /** The optional installed facts model. Older servers do not expose this API. */
 export function useFactRerankStatus(): FactRerankStatus | null {
@@ -7,7 +8,7 @@ export function useFactRerankStatus(): FactRerankStatus | null {
   useEffect(() => {
     // During a development renderer reload the preload can still be older.
     if (!window.stem.onFactRerankStatus || !window.stem.getFactRerankStatus) {
-      setStatus({ installed: false, status: { model: 'gte-memory-20260905-epoch2', state: 'idle' } });
+      setStatus({ installed: false, status: { model: GTE_MEMORY_ID, state: 'idle' } });
       return;
     }
     let active = true;
@@ -21,7 +22,7 @@ export function useFactRerankStatus(): FactRerankStatus | null {
     }).catch(() => {
       if (active && !receivedEvent) setStatus({
         installed: false,
-        status: { model: 'gte-memory-20260905-epoch2', state: 'idle' }
+        status: { model: GTE_MEMORY_ID, state: 'idle' }
       });
     });
     return () => {

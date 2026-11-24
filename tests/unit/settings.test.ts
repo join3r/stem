@@ -28,6 +28,9 @@ import {
 } from '../../src/server/workspace/settings';
 import { settingsStorePath } from '../../src/server/workspace/paths';
 import { RERANK_CATALOG } from '../../src/server/recall/rerank-catalog';
+
+// The stored id, spelled out: a rename of the constant must not move it.
+const GTE = 'gte-memory-20260905-epoch2';
 import type { LocalRerankModelId } from '../../src/shared/types';
 
 const path = settingsStorePath();
@@ -625,10 +628,8 @@ describe('embeddings settings migration + coercion', () => {
 });
 
 describe('reranker settings migration + coercion', () => {
-  it('defaults to local / qwen3-reranker-0.6b when no file exists (the gate ships on)', async () => {
-    const rr = (await readSettings()).retrieval.reranker;
-    expect(rr.mode).toBe('local');
-    expect(rr.localModel).toBe('qwen3-reranker-0.6b');
+  it('defaults to local / Stem GTE Memory when no file exists (the gate ships on)', async () => {
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', factModel: GTE });
   });
 
   it('moves the removed own-server mode to the fresh-install default, dropping its fields', async () => {
@@ -646,11 +647,7 @@ describe('reranker settings migration + coercion', () => {
         }
       })
     );
-    expect((await readSettings()).retrieval.reranker).toEqual({
-      mode: 'local',
-      localModel: 'qwen3-reranker-0.6b',
-      factModel: 'gte-memory-20260905-epoch2'
-    });
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', factModel: GTE });
   });
 
   it('moves a legacy enabled:true endpoint to the fresh-install default too', async () => {
@@ -663,9 +660,7 @@ describe('reranker settings migration + coercion', () => {
       })
     );
     const rr = (await readSettings()).retrieval.reranker;
-    expect(rr.mode).toBe('local');
-    expect(rr.localModel).toBe('qwen3-reranker-0.6b');
-    expect(rr).not.toHaveProperty('baseUrl');
+    expect(rr).toEqual({ mode: 'local', factModel: GTE });
   });
 
   it('migrates a legacy enabled:false endpoint to the local default (never had a mode choice)', async () => {
@@ -685,55 +680,56 @@ describe('reranker settings migration + coercion', () => {
 
   it('coerces garbage mode/localModel back to defaults and round-trips an explicit off', async () => {
     writeFileSync(path, JSON.stringify({ retrieval: { reranker: { mode: 'bogus', localModel: 'bogus' } } }));
-    let rr = (await readSettings()).retrieval.reranker;
-    expect(rr.mode).toBe('local');
-    expect(rr.localModel).toBe('qwen3-reranker-0.6b');
+    // No second model stands in for one Stem cannot name: the one default does.
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', factModel: GTE });
     await updateRetrievalSettings({ reranker: { mode: 'off' } });
-    rr = (await readSettings()).retrieval.reranker;
-    expect(rr.mode).toBe('off');
-    expect(rr.localModel).toBe('qwen3-reranker-0.6b');
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'off', factModel: GTE });
   });
 
   // Regression: the allowlist used to be a hand-kept copy of the catalog and
   // silently reverted 'qwen3-reranker-0.6b' to bge on save. Every catalog id
   // must round-trip.
-  it('accepts every catalog reranker model, not just the default', async () => {
+  it('accepts every catalog reranker model in place of the default', async () => {
     for (const id of Object.keys(RERANK_CATALOG)) {
       await updateRetrievalSettings({ reranker: { mode: 'local', localModel: id as LocalRerankModelId } });
-      expect((await readSettings()).retrieval.reranker.localModel).toBe(id);
+      expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', localModel: id });
     }
   });
 
-  it('persists the explicit GTE fact choice and clears it when Qwen is selected', async () => {
-    await updateRetrievalSettings({ reranker: {
-      mode: 'local', localModel: 'qwen3-reranker-0.6b', factModel: 'gte-memory-20260905-epoch2'
-    } });
-    expect((await readSettings()).retrieval.reranker).toMatchObject({
-      factModel: 'gte-memory-20260905-epoch2', localModel: 'qwen3-reranker-0.6b'
-    });
+  it('stores one model: GTE drops the catalog id, a catalog pick drops GTE', async () => {
+    // The shape Stem wrote before 0.8.5: a catalog id kept beside the GTE choice.
+    writeFileSync(path, JSON.stringify({ retrieval: { reranker: {
+      mode: 'local', localModel: 'qwen3-reranker-0.6b', factModel: GTE
+    } } }));
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', factModel: GTE });
     await updateRetrievalSettings({ reranker: { localModel: 'qwen3-reranker-0.6b', factModel: 'configured' } });
-    expect((await readSettings()).retrieval.reranker.factModel).toBeUndefined();
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', localModel: 'qwen3-reranker-0.6b' });
     expect(JSON.parse(readFileSync(path, 'utf8')).retrieval.reranker.factModel).toBeUndefined();
+    await updateRetrievalSettings({ reranker: { factModel: GTE } });
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', factModel: GTE });
   });
 
-  it('does not enable GTE for legacy settings or an unrecognized fact model', async () => {
-    writeFileSync(path, JSON.stringify({ retrieval: { reranker: { factModel: 'unknown-model' } } }));
-    expect((await readSettings()).retrieval.reranker.factModel).toBeUndefined();
+  it('does not move a stored catalog choice to GTE', async () => {
     // A reranker section from before the field existed is a user who set up
     // recall already; the release popup offers GTE, the coercion must not force it.
     writeFileSync(path, JSON.stringify({ retrieval: { reranker: { mode: 'local', localModel: 'qwen3-reranker-0.6b' } } }));
-    expect((await readSettings()).retrieval.reranker.factModel).toBeUndefined();
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', localModel: 'qwen3-reranker-0.6b' });
+    // An unrecognized fact model beside it changes nothing either.
+    writeFileSync(path, JSON.stringify({ retrieval: { reranker: {
+      mode: 'local', localModel: 'bge-reranker-v2-m3', factModel: 'unknown-model'
+    } } }));
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', localModel: 'bge-reranker-v2-m3' });
   });
 
-  it('a fresh install starts on Stem GTE Memory over the Qwen3 pair', async () => {
+  it('a fresh install starts on Stem GTE Memory, with no catalog model beside it', async () => {
     const fresh = (await readSettings()).retrieval.reranker;
-    expect(fresh).toMatchObject({ mode: 'local', localModel: 'qwen3-reranker-0.6b', factModel: 'gte-memory-20260905-epoch2' });
+    expect(fresh).toEqual({ mode: 'local', factModel: GTE });
     // A file with no reranker section at all is the same first launch.
     writeFileSync(path, JSON.stringify({ retrieval: { embeddings: { mode: 'local' } } }));
-    expect((await readSettings()).retrieval.reranker.factModel).toBe('gte-memory-20260905-epoch2');
+    expect((await readSettings()).retrieval.reranker.factModel).toBe(GTE);
     // And the default survives the first unrelated write.
     await updateRetrievalSettings({ embeddings: { mode: 'local' } });
-    expect((await readSettings()).retrieval.reranker.factModel).toBe('gte-memory-20260905-epoch2');
+    expect((await readSettings()).retrieval.reranker.factModel).toBe(GTE);
   });
 });
 
@@ -771,7 +767,7 @@ describe('imported (non-catalog) models', () => {
     await updateRetrievalSettings({ embeddings: { mode: 'local', localModel: 'custom:nobody/nothing' } });
     expect((await readSettings()).retrieval.embeddings.localModel).toBe('embeddinggemma-2');
     await updateRetrievalSettings({ reranker: { mode: 'local', localModel: 'custom:nobody/nothing' } });
-    expect((await readSettings()).retrieval.reranker.localModel).toBe('qwen3-reranker-0.6b');
+    expect((await readSettings()).retrieval.reranker).toEqual({ mode: 'local', factModel: GTE });
   });
 
   it('refuses a description with no usable repo id, and one that could climb out of the cache', async () => {
