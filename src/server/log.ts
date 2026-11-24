@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { appendFile, rename, stat } from 'node:fs/promises';
 import { logFilePath } from './workspace/paths';
 
@@ -11,6 +12,8 @@ const MAX_LOG_BYTES = 5 * 1024 * 1024;
 const MAX_LINE_CHARS = 4000;
 
 let chain: Promise<void> = Promise.resolve();
+/** Lines handed to log() whose append hasn't finished yet, oldest first. */
+const unwritten = new Set<{ text: string }>();
 
 function formatLine(scope: string, message: string, extra?: unknown): string {
   let suffix = '';
@@ -30,7 +33,11 @@ function formatLine(scope: string, message: string, extra?: unknown): string {
 /** Append one line to the app log (fire-and-forget; never throws). */
 export function log(scope: string, message: string, extra?: unknown): void {
   const text = formatLine(scope, message, extra);
+  const entry = { text };
+  unwritten.add(entry);
   chain = chain.then(async () => {
+    // Already written by flushLogSync().
+    if (!unwritten.has(entry)) return;
     try {
       const path = logFilePath();
       // quiet: no file is the ordinary case on a first run, and appendFile creates
@@ -47,7 +54,23 @@ export function log(scope: string, message: string, extra?: unknown): void {
       // one place to write it, and everything above (degrade included) ends up
       // here — so a complaint would recurse rather than reach anybody.
     }
+    unwritten.delete(entry);
   });
+}
+
+/**
+ * Write whatever log() still has queued, synchronously. For a process about to
+ * die without unwinding (a SIGKILL of itself), whose promise chain never runs
+ * again. A line whose append was already in flight may land twice.
+ */
+export function flushLogSync(): void {
+  if (unwritten.size === 0) return;
+  try {
+    appendFileSync(logFilePath(), [...unwritten].map((e) => e.text).join(''), 'utf8');
+    unwritten.clear();
+  } catch {
+    // quiet: same reason as in log() — there is nowhere else to say it.
+  }
 }
 
 /** Settles when every line passed to log() so far has been flushed (for tests). */

@@ -23,7 +23,7 @@ import { imagePreviewDataUrl } from '../server/pi/attachments';
 import { electronHost } from './host';
 import { setHost } from '../server/host';
 import { startServer, type ServerHandle } from '../server';
-import { log } from '../server/log';
+import { flushLogSync, log } from '../server/log';
 import { logFilePath, resolveProfileOverride } from '../server/workspace/paths';
 import { bindServerChannels, handleLocal } from './ipc-bridge';
 import { registerLocalIpc } from './local';
@@ -906,11 +906,37 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
 });
 
+// The wedged quit itself: after 'exit', Electron frees Node's environment, and
+// Node's handle cleanup spins the event loop until every in-flight request is
+// done. A DNS lookup is a blocking getaddrinfo() on a libuv worker that can't be
+// cancelled once it runs, and when the Mac's resolver hangs (offline, after a
+// sleep or network change; the server proxy and heartbeats keep retrying then)
+// it never comes back, so the process sits there with every window gone. JS is
+// over by then, so the watchdog timer above can't fire, and process.exit is
+// a no-op mid-teardown. With a lookup still pending, finish the job ourselves;
+// with none, the normal teardown runs as before.
+const DNS_REQUESTS = new Set(['GetAddrInfoReqWrap', 'GetNameInfoReqWrap']);
+process.on('exit', () => {
+  const lookups = process.getActiveResourcesInfo().filter((name) => DNS_REQUESTS.has(name)).length;
+  if (lookups === 0) return;
+  flushLogSync();
+  try {
+    appendFileSync(
+      logFilePath(),
+      `${new Date().toISOString()} [app] quit: ${lookups} DNS lookup(s) still in flight would hold the exit, killing it\n`
+    );
+  } catch {
+    // quiet: the line is for diagnosis only.
+  }
+  process.kill(process.pid, 'SIGKILL');
+});
+
 // A quit that never finishes leaves Stem half-alive: its hosts are closed but
 // the process stays, and the only way out is Force Quit. Seen on the Mac after
 // long uptimes, with the hosts' close lines in the log and nothing after — so
-// whatever holds the process is past our own teardown (a window that never
-// finishes closing, a native handle). Past the deadline, write down what is
+// whatever holds the process is past our own teardown. The cause found so far
+// (a DNS lookup holding Node's exit) is handled by the 'exit' hook below; this
+// stays for anything else. Past the deadline, write down what is
 // still alive for the next diagnosis and exit anyway. The embedded server gets
 // longer: its drain is legitimate work with its own SIGKILL backstop.
 const QUIT_DEADLINE_MS = 8_000;
