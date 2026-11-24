@@ -217,15 +217,10 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
       <div className="grp-head grp-head-row">
         Model roles
         <InfoTip label="About model roles">
-          Stem runs more than one model. The one you chat with writes the replies; the rest work in
-          the background, on jobs you never watch. A role left unset falls back to its group —
-          Quick Chat, memory, skills and the safety-check review to the model you chat with, chat
-          subjects and the safety check&rsquo;s quick first pass to <strong>Quick tasks</strong> —
-          and every picker says underneath where it landed. The split is by what a job needs, not
-          where it runs: quick tasks are work a small fast model does well, while memory, skills
-          and reviewing a refused command are judgment work that quietly degrades on one. Stem never picks a cheaper model for you: the catalog it gets carries no prices, so
-          it would be guessing from names. Each group's header says what it currently runs on, so
-          opening one is only ever about changing it.
+          One model writes your replies; others work in the background. Unset roles fall back:
+          Quick Chat, memory, skills and the safety review use your chat model; subjects and the
+          quick safety pass use <strong>Quick tasks</strong>. Stem never picks a cheaper model for
+          you.
         </InfoTip>
       </div>
       <SettingSection title="You chat with these" summary={nameOf(modelId) ?? '—'} defaultOpen>
@@ -233,9 +228,7 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Chatting with you{' '}
             <InfoTip label="About the model you chat with">
-              Writes every reply in the main window, and it is the only role whose output you read
-              word for word. <strong>Give it your best model</strong> — everything below exists so
-              that this one does not have to be cheap.
+              Writes every reply in the main window. <strong>Give it your best model.</strong>
             </InfoTip>
           </span>
           <ModelPicker
@@ -250,11 +243,9 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Quick Chat{' '}
             <InfoTip label="About the Quick Chat model">
-              The overlay you summon from anywhere, for short questions you want answered before you
-              have finished thinking about them. You do read this one, so it follows the model you
-              chat with rather than Quick tasks — though{' '}
-              <strong>speed matters more than depth here</strong>, and a fast mid-tier model often
-              serves it better.
+              The overlay for quick questions from anywhere. Left unset it uses your chat model,
+              but <strong>speed matters most here</strong>: a fast mid-tier model
+              often suits it better.
             </InfoTip>
           </span>
           <ModelPicker
@@ -283,14 +274,10 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Memory{' '}
             <InfoTip label="About the memory model">
-              Reads finished conversations in the background, decides what is worth keeping, and
-              merges or drops what it already has. <strong>This role is not part of Background
-              work</strong>, on purpose: it works against a long transcript plus everything already
-              remembered, and a model too small to hold that does not fail — it replies with
-              truncated nonsense, and memory quietly stops learning without saying so. Making the
-              background cheap must not be able to do that, so an unset memory model follows the
-              model you chat with. Pin a solid mid-tier model here if you would rather not spend
-              your best one on it.
+              Reads finished chats in the background and decides what to remember, merge or drop.{' '}
+              <strong>It needs a capable model</strong>: a small one fails silently and memory stops
+              learning. Left unset it uses the model you chat with; a solid mid-tier model is a fine
+              cheaper pick.
             </InfoTip>
           </span>
           <ModelPicker
@@ -330,14 +317,9 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Skills{' '}
             <InfoTip label="About the skills model">
-              Writes and maintains your skills library: it authors a new skill (or improves an
-              existing one) after a turn that earned it, handles <code>/learn</code>, and runs the
-              tidy-up pass that merges duplicates. Like memory, it is deliberately{' '}
-              <strong>not part of Quick tasks</strong>: writing a skill is judgment work, and a
-              library authored by your cheapest model is worse than none. Left unset it follows the
-              model you chat with; pin a solid mid-tier model here if you would rather not spend
-              your best one on it. Retiring skills unused for 90 days is a plain clock and uses no
-              model at all.
+              Writes and improves your skills, handles <code>/learn</code>, and merges duplicates
+              when tidying. A cheap model writes poor skills. Left unset it uses the model you chat
+              with; a solid mid-tier model is a fine cheaper pick.
             </InfoTip>
           </span>
           <ModelPicker
@@ -371,15 +353,10 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Command safety check{' '}
             <InfoTip label="About the safety-check model">
-              Reads a shell command before it runs and decides whether it serves what you asked for;
-              anything it flags stops for your approval. It works in two passes. A{' '}
-              <strong>quick check</strong> on the Quick tasks model clears the obvious commands
-              fast, and only a &ldquo;safe&rdquo; from it runs anything. What it does not clear is{' '}
-              <strong>reviewed by the model picked here</strong>, thinking at High, before you are
-              asked. The review is judgment, not extraction: a small model reads you too literally
-              and blocks the very thing you asked for (it refused to run a project&rsquo;s own
-              install script for &ldquo;rebuild&rdquo;), so left unset it uses the model running the
-              chat the command came from. It is a heuristic, not a security boundary.
+              Reads each shell command before it runs; what it flags waits for your approval. A{' '}
+              <strong>quick check</strong> (Quick tasks model) clears obvious commands but can&rsquo;t
+              block any; the rest are <strong>reviewed by this model</strong> at High effort. Unset,
+              it uses the chat&rsquo;s own model. Not a security boundary.
             </InfoTip>
           </span>
           <ModelPicker
@@ -409,8 +386,8 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           />
           {!judgeIdle && (
             <em className="mp-resolved">
-              quick check on {nameOf(backgroundResolved) ?? 'the chat model'} (Quick tasks); the model
-              above reviews what it does not clear
+              quick check on {nameOf(backgroundResolved) ?? 'the chat model'} (Quick tasks); this
+              model reviews the rest
             </em>
           )}
           {judgeIdle && <em className="mp-resolved">{judgeIdle}</em>}
@@ -425,19 +402,12 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Quick tasks{' '}
             <InfoTip label="About the quick-tasks model">
-              The fallback for the jobs that want a <strong>small, fast model</strong>: chat and mail
-              subjects, and the first pass of the command safety check. They run constantly and
-              unattended, and <strong>a cheap model here is the biggest saving available</strong>.
-              The safety check&rsquo;s quick check can only clear commands, never block them on its
-              own: what it refuses is reviewed by the model under Judgment work. Memory and skills
-              are not in this group at all: they are judgment work, so they follow the model you
-              chat with and have their own pickers above.
+              For small, frequent jobs: chat and mail subjects and the safety check&rsquo;s quick
+              pass. <strong>A cheap, fast model here saves the most.</strong> Memory and skills
+              don&rsquo;t use it.
               <br />
-              <strong>Effort</strong> is the same bargain by a different route: how much these jobs
-              are allowed to think before answering. <strong>Low is a good place to start</strong>.
-              A job below can override it with a level of its own; left alone it follows this one —
-              and where this is left on <em>Model default</em>, it ends at a level chosen for that
-              job rather than at whatever pi picks, which it says underneath.
+              <strong>Effort</strong> is how long these jobs may think; <strong>Low is a good
+              start.</strong> Each job below can override it.
             </InfoTip>
           </span>
           <ModelPicker
@@ -474,13 +444,9 @@ function ModelRolesSection({ models, modelId, onSelectModel }: ModelTabProps) {
           <span className="set-sub">
             Chat subjects{' '}
             <InfoTip label="About the subject model">
-              Writes each chat a short subject the way an email names a thread — once its first
-              reply has landed, then rarely, so a chat that drifts onto something else stops
-              carrying the name it opened with. <strong>The smallest, cheapest model you have is
-              plenty</strong> — this is a few words off the conversation, not a summary of it. It
-              also runs with <strong>reasoning off</strong> unless you say otherwise: naming a
-              thread is extraction, and thinking about it is time spent before the chat you
-              actually opened can be found again. Turn subjects on or off under Chat.
+              Gives each chat a short title after its first reply, and renames it if the chat moves
+              on. <strong>Your smallest, cheapest model is plenty.</strong> Reasoning is{' '}
+              <strong>off</strong> unless you change it. Turn subjects on or off under Chat.
             </InfoTip>
           </span>
           <ModelPicker
@@ -584,31 +550,18 @@ function WebSearchSection({ providers }: { providers: string[] }) {
           <span className="set-sub">
             Search backend{' '}
             <InfoTip label="About search backends">
-              This is independent of the model you chat with — a local Ollama chat can search
-              through Exa, a ChatGPT chat through SearXNG. <strong>Automatic</strong> tries each
-              backend you have configured and ends at one that needs no key, so search works with
-              no setup at all. <strong>All at once</strong> queries every configured backend and
-              combines the answers. Keys below are kept for every backend, so switching between
-              them never means re-entering one.
-              <br />
-              Automatic orders that chain by cost, not by what you have signed into: every backend
-              that looks something up in an index comes first, then Exa’s keyless route, and only
-              then the ones that spend a whole model inference to run the query for you. So a
-              ChatGPT subscription does <em>not</em> mean your searches go through ChatGPT — it
-              is the fallback for when everything above it is missing or failing. Pick{' '}
-              <strong>ChatGPT / OpenAI</strong> by name if you want it every time.
-              <br />
-              The list is grouped by what each backend still wants from you.{' '}
-              <strong>Works with no key</strong> holds the ones you can pick right now — ChatGPT
-              rides the sign-in you already have under AI Providers, billing searches to that
-              subscription, and Exa searches through its public endpoint. That public endpoint is
-              a shared free allowance that resets at midnight UTC, so rows marked{' '}
-              <em>free limit, no key</em> work today but will stop once you run it out. A key
-              from dashboard.exa.ai is the fix, and Exa’s own free tier is far larger.
-              <br />
-              A few backends — Grok, AnySearch, Bright Data, SerpBase — are never reached by
-              Automatic or All at once, whatever you configure. They answer only when selected by
-              name.
+              Works with any chat model.
+              <ul>
+                <li>
+                  <strong>Automatic</strong> tries your backends cheapest first, ending at one that needs
+                  no key. ChatGPT comes late: pick it by name to always use your subscription.
+                </li>
+                <li>
+                  <strong>All at once</strong> combines them.
+                </li>
+              </ul>
+              Limits: keyless Exa shares a daily limit (resets midnight UTC); a dashboard.exa.ai key
+              lifts it. Grok, AnySearch, Bright Data and SerpBase run only when picked.
             </InfoTip>
           </span>
           <select
@@ -963,7 +916,7 @@ function ProvidersSection({
         )}
         {oauth.authUrl && (
           <p className="muted">
-            Nothing happened? Open this link yourself: <code className="login-cmd">{oauth.authUrl}</code>
+            Nothing opened? Use this link: <code className="login-cmd">{oauth.authUrl}</code>
           </p>
         )}
         {oauth.progress && <p className="muted">{oauth.progress}</p>}
@@ -1240,7 +1193,7 @@ function ProviderDetail({
       text: 'Not answering',
       hint:
         `${health.error ?? 'The server did not answer.'}` +
-        (health.models.length ? ` Showing the models it listed last time.` : '') +
+        (health.models.length ? ` Showing its last model list.` : '') +
         ` Checked ${checkedAgo(health.checkedAt)}.`
     };
   }
@@ -1542,7 +1495,7 @@ function OverridesImporter({ onFill }: { onFill: (text: string) => void }) {
       {open && (
         <>
           <p className="muted">
-            Paste a pi models.json — Stem reads the extras out of it and fills the box below.
+            Paste a pi models.json to fill the box below with its extras.
           </p>
           <textarea
             className="ifield"
@@ -1611,13 +1564,12 @@ function OverridesField({
         onChange={(e) => onChange(e.target.value)}
       />
       <p className="muted">
-        Keyed by model id, in the shape pi’s models.json uses. Stem’s effort control shows Off, Low,
-        Medium, High and X-High — a level this endpoint can’t do belongs in{' '}
-        <code>thinkingLevelMap</code> as <code>null</code>. Leave the box empty for none.
+        Extra settings per model ID, as in models.json. Set unsupported effort levels to{' '}
+        <code>null</code> in <code>thinkingLevelMap</code>.
       </p>
       {kept && (
         <p className="muted">
-          Kept from when this endpoint was last connected — clear it if this is a different server.
+          Kept from this endpoint’s last connection; clear it for a different server.
         </p>
       )}
     </>
@@ -1913,18 +1865,11 @@ function LocalServerAddForm({
       <span className="set-sub">
         Server{' '}
         <InfoTip label="About servers">
-          Any OpenAI-compatible or Anthropic-compatible server Stem can register itself, rather than one it already
-          knows. <strong>Ollama</strong> and <strong>LM Studio</strong> run on this machine and report their own models
-          — LM Studio loads one on first use, so its first reply can take a while. <strong>Custom endpoint</strong> is
-          any other URL: a gateway, a proxy, a server elsewhere on your network. Leave the flavor on{' '}
-          <em>Auto-detect</em> and Test connection classifies which chat route the endpoint exposes
-          (<code>/v1/chat/completions</code> vs <code>/v1/messages</code>) before listing its models — or pick a
-          flavor by hand if the server is picky about that OPTIONS probe. Stem strips a trailing <code>/v1</code>
-          from your URL and lets the client add the versioned path itself. The key goes on the wire the way the
-          target API expects (<code>Authorization: Bearer</code> for OpenAI-flavored servers, <code>X-Api-Key</code>
-          for Anthropic). Leave the model IDs empty and Stem uses whatever the endpoint lists, re-checked every
-          half minute like Ollama and LM Studio — the way to add a second Ollama running on another machine.
-          Type IDs to pin a fixed set instead; endpoints that serve no listing need that.
+          <strong>Ollama</strong> and <strong>LM Studio</strong> list their own models.{' '}
+          <strong>Custom endpoint</strong> is any OpenAI- or
+          Anthropic-compatible URL, like a gateway or an Ollama on another computer; Test connection
+          detects which. Leave model IDs empty to use its list (rechecked every 30 s), or type them
+          if it lists none.
         </InfoTip>
       </span>
       <select
@@ -1999,14 +1944,14 @@ function LocalServerAddForm({
             className="ifield"
             type="password"
             aria-label="API key"
-            placeholder="API key (leave empty if the server needs none)"
+            placeholder="API key (optional)"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
           />
           <input
             className="ifield"
             aria-label="Model IDs"
-            placeholder="Model IDs, comma-separated — or empty to use the server’s own list"
+            placeholder="Model IDs, comma-separated"
             value={models}
             onChange={(e) => setModels(e.target.value)}
           />
@@ -2053,7 +1998,7 @@ function LocalServerAddForm({
             type="button"
             className="link-btn"
             onClick={() => setModels(test.models!.join(', '))}
-            title="Copy the model IDs found into the box, so this list stays fixed"
+            title="Copy the found model IDs into the box to fix the list"
           >
             Pin these
           </button>

@@ -39,7 +39,7 @@ export const KINDS: Kind[] = [
     label: 'Notes vault',
     noun: 'a notes vault',
     icon: <NotebookPen size={13} />,
-    body: 'Obsidian, Logseq, a folder of Markdown. Remembered, and Stem learns from every note, old and new.',
+    body: 'Obsidian, Logseq, Markdown. Remembered, and Stem learns from every note.',
     notePlaceholder: 'e.g. “My Obsidian vault: meeting notes, project plans, reading notes”',
     settings: { writable: false, memorize: true, index: true, learnMode: 'all' }
   },
@@ -48,7 +48,7 @@ export const KINDS: Kind[] = [
     label: 'Code project',
     noun: 'a code project',
     icon: <Code2 size={13} />,
-    body: 'A repository Stem works in. Writable, and nothing from it is remembered or learned.',
+    body: 'A repo Stem works in. Writable, nothing remembered.',
     notePlaceholder: 'e.g. “The billing service: TypeScript API and its tests”',
     settings: { writable: true, memorize: false, index: false, learnMode: 'off' }
   },
@@ -57,7 +57,7 @@ export const KINDS: Kind[] = [
     label: 'Documents',
     noun: 'documents',
     icon: <FileText size={13} />,
-    body: 'PDFs, contracts, manuals. Searchable, and remembered when they come up in a chat.',
+    body: 'PDFs, contracts, manuals. Searchable, remembered when used in a chat.',
     notePlaceholder: 'e.g. “Contracts, invoices and appliance manuals”',
     settings: { writable: false, memorize: true, index: true, learnMode: 'use' }
   },
@@ -66,7 +66,7 @@ export const KINDS: Kind[] = [
     label: 'Confidential',
     noun: 'confidential files',
     icon: <Lock size={13} />,
-    body: 'A client’s files, medical or legal papers. Searchable, but nothing is kept.',
+    body: 'Client, medical or legal papers. Searchable, nothing remembered.',
     notePlaceholder: 'e.g. “Acme Corp’s project files, under NDA”',
     settings: { writable: false, memorize: false, index: true, learnMode: 'off' }
   }
@@ -82,7 +82,7 @@ export const CLAUDE_KIND: Kind = {
   label: 'Claude Code',
   noun: 'Claude Code',
   icon: <Bot size={13} />,
-  body: 'Memory and session transcripts from Claude Code on this computer, and Cowork in the Claude app. No path needed. Only the messages are kept; tool output stays here.',
+  body: 'Claude Code memory and sessions from this computer, plus Cowork. No path needed. Only messages are kept, not tool output.',
   notePlaceholder: 'e.g. “My Claude Code history on the work laptop”',
   settings: { writable: false, memorize: true, index: true, learnMode: 'use' }
 };
@@ -96,18 +96,18 @@ export const claudeCodeAvailable = (): boolean => typeof window.stem?.prepareCla
 const STEPS = ['Folder', 'Access', 'Memory'] as const;
 
 const LEARN_CHOICES: { value: LearnMode; label: string; hint: string }[] = [
-  { value: 'use', label: 'On use', hint: 'Learns only from excerpts that come up in your chats. No extra model calls.' },
+  { value: 'use', label: 'On use', hint: 'Learns from parts that come up in chats; no extra model calls.' },
   {
     value: 'new',
     label: 'New & changed',
-    hint: 'Also reads files added or edited from now on, in the background. Existing files are left alone.'
+    hint: 'Also reads new and edited files in the background, not existing ones.'
   },
   {
     value: 'all',
     label: 'Full history',
-    hint: 'Reads every file already in the folder once it’s indexed, then keeps up with new and edited ones. About one model call per few pages, so a large folder costs many calls.'
+    hint: 'Reads every file once, then new and edited ones. Big folders cost many model calls.'
   },
-  { value: 'off', label: 'Off', hint: 'Never learns facts from this folder. Search still works.' }
+  { value: 'off', label: 'Off', hint: 'Learns nothing; search still works.' }
 ];
 
 /** The last path segment, whichever separator the folder's own computer uses. */
@@ -338,9 +338,8 @@ export function ConnectFolderWizard({
           <>
             {claude && (
               <p className="muted folder-dialog-hint">
-                Stem keeps a readable copy of Claude Code’s memory and sessions from this computer, and keeps it up to
-                date. Sessions Claude Code later deletes stay in the copy. Sessions Stem’s own coding personas ran are
-                left out, because those chats are already in Stem.
+                Stem keeps an up-to-date copy of Claude Code’s memory and sessions. Sessions deleted in Claude Code
+                stay in the copy. Sessions run by Stem’s own personas are left out.
               </p>
             )}
             {remote && !claude && (
@@ -353,7 +352,7 @@ export function ConnectFolderWizard({
                     setPlace('client');
                   },
                   'On this computer',
-                  'Mirrored one way up to the server, so Stem can read it when this computer is off.',
+                  'Copied one way to the server, so Stem can read it while this computer is off.',
                   <Laptop size={13} />
                 )}
                 {option(
@@ -363,7 +362,7 @@ export function ConnectFolderWizard({
                     setPlace('server');
                   },
                   'On the server',
-                  'A folder on the server’s own disk. Read in place.',
+                  'A folder on the server’s own disk.',
                   <Server size={13} />
                 )}
               </div>
@@ -423,7 +422,7 @@ export function ConnectFolderWizard({
                     onChange={(e) => setNote(e.target.value)}
                   />
                 </label>
-                <p className="muted folder-dialog-hint">Stem is told this, so it knows when the folder is worth a look.</p>
+                <p className="muted folder-dialog-hint">Helps Stem know when to look in this folder.</p>
               </>
             )}
             {folderProblem && <p className="error folder-dialog-hint">{folderProblem}</p>}
@@ -459,15 +458,15 @@ export function ConnectFolderWizard({
               !writable,
               () => setWritable(false),
               'Read-only',
-              'Stem reads and searches the files but cannot create, edit or delete anything. Best for notes, documents and anything you can’t afford to lose.'
+              'Stem reads and searches, but can’t change anything. Best for notes and documents.'
             )}
             {option(
               writable,
               () => setWritable(true),
               'Writable',
               place === 'client'
-                ? 'Stem may also edit files, by running commands on this computer. Changes reach the server’s copy at the next sync.'
-                : 'Stem may also create, edit and delete files here. Best for a project folder you want it to work in.'
+                ? 'Stem may edit files by running commands on this computer. The server’s copy updates at the next sync.'
+                : 'Stem may create, edit and delete files. Best for a project it works in.'
             )}
           </div>
         )}
@@ -481,13 +480,13 @@ export function ConnectFolderWizard({
                 memorize,
                 () => setMemorize(true),
                 'Remember',
-                'What Stem reads can come back in later chats, like anything else it knows.'
+                'What Stem reads can come up in later chats.'
               )}
               {option(
                 !memorize,
                 () => setMemorize(false),
                 'Keep private',
-                'Stem reads the files when asked but never keeps what it read. For a client’s files or anything confidential.'
+                'Learns no facts from these files. What it reads still goes to the chat’s model, and the search index, if on, stores their text.'
               )}
             </div>
             <label className="set-check">
@@ -495,8 +494,8 @@ export function ConnectFolderWizard({
               Build a search index
             </label>
             <p className="muted folder-dialog-hint">
-              Lets Stem search the folder’s text, PDF and Word files and bring up relevant notes on its own. A large
-              folder takes a while to index the first time.
+              Lets Stem search the text, PDF and Word files and bring up relevant notes. Big folders take a while
+              the first time.
             </p>
             {index && memorize && (
               <label className="folder-dialog-field wizard-learn">
@@ -515,7 +514,7 @@ export function ConnectFolderWizard({
                 </select>
                 <span className="muted">
                   {claude && learnMode === 'use'
-                    ? 'Reads Claude Code’s memory notes as they are added or changed, about one model call per 20 notes. Sessions teach Stem only when they come up in your chats.'
+                    ? 'Reads new and changed Claude Code memory notes (about one model call per 20). Sessions count when they come up in chats.'
                     : LEARN_CHOICES.find((c) => c.value === learnMode)?.hint}
                 </span>
               </label>

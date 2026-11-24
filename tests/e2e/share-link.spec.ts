@@ -55,7 +55,7 @@ test('previews an answer and asks for a verified address before sharing', async 
   await dialog.getByLabel('Email addresses').fill('martin@gmail.com, nope');
   await expect(dialog).toContainText('Not an email address: nope');
   await dialog.getByLabel('Email addresses').fill('martin@gmail.com, eva@company.sk');
-  await expect(dialog).toContainText('a person enters a code that Stem mails to their address');
+  await expect(dialog).toContainText('They open it with a code mailed to them');
   await expect(dialog).toContainText('Only the people above can read');
   await mainWindow.screenshot({ path: test.info().outputPath('share-dialog-locked.png') });
   await dialog.getByRole('button', { name: 'Cancel' }).click();

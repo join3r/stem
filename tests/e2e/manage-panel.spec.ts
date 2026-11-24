@@ -114,7 +114,7 @@ test('the Personas editor round-trips the spawn flag, the send budget, and the c
   await clientsSwitch.click();
 
   // Set a send budget and save — the values must land in the store.
-  const budget = mainWindow.getByLabel('Send budget per wave');
+  const budget = mainWindow.getByLabel('Send budget: mails it may start between yours');
   await budget.fill('5');
   await mainWindow.getByRole('button', { name: 'Save', exact: true }).click();
   await expect

@@ -18,7 +18,7 @@ export function ServerFolderPicker({
   onConnect,
   onClose,
   title = 'Choose a folder on Stem’s server',
-  hint = 'This Stem’s server is another machine, so its folders are what can be connected — browse below, or paste a path the server knows.',
+  hint = 'Stem runs on a server, so connect a folder on the server. Browse below or paste its path.',
   confirmLabel = 'Connect this folder'
 }: {
   /** The user chose the folder currently listed. The caller closes the dialog. */
@@ -55,7 +55,7 @@ export function ServerFolderPicker({
       // channel is as old as connected folders — so say exactly that.
       setFailed(
         /No handler registered/i.test(message)
-          ? 'This Stem’s server is an older version that can’t list its folders yet. Update the server, or type the folder’s full path above and connect it.'
+          ? 'This server is too old to list folders. Update it, or type the folder’s full path above.'
           : message
       );
     } finally {

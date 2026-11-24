@@ -70,7 +70,7 @@ function VersionSection() {
         ? `Upgrade to ${status.target} failed${status.detail ? `: ${status.detail}` : ''}`
         : status.updater === 'absent'
           ? behind
-            ? `This app is ${behind}. The server has no updater, so upgrade it by hand.`
+            ? `This app is ${behind}; upgrade the server by hand (no updater).`
             : 'No updater beside this server'
           : status.updater === 'source'
             ? 'Built from source — upgrade it the way you built it'
@@ -84,10 +84,9 @@ function VersionSection() {
       <div className="grp-head grp-head-row">
         Version
         <InfoTip label="About server upgrades">
-          A server running the published Stem image upgrades itself to the newest app version that
-          connects to it, once no reply is being written. It takes a backup first and goes back to
-          the old version if the new one does not start. It needs the updater container from
-          docker-compose.yml.
+          A server on the published Stem image upgrades itself to the newest app that connects, when no
+          reply is being written. It backs up first and rolls back if the new version won’t start.
+          Needs the updater container from docker-compose.yml.
         </InfoTip>
       </div>
       <div className="group">
@@ -178,9 +177,9 @@ function ServerSection() {
       <div className="grp-head grp-head-row">
         Server
         <InfoTip label="About the Stem server">
-          Your chats, memory and skills live on a server. By default it is this computer — Stem
-          starts one for itself and nothing leaves the machine. Point it at a server running
-          somewhere else and this app becomes a window onto that one instead.
+          Where your chats, memory and skills are stored. By default that’s this computer. Connect to a
+          server elsewhere and they live there instead. Either way, cloud models, web search and connected
+          tools receive what you send them.
         </InfoTip>
       </div>
       <div className="formgroup">
@@ -195,8 +194,7 @@ function ServerSection() {
 
         {me.pinnedByEnv ? (
           <p className="muted">
-            The address is fixed for this launch by <code>STEM_SERVER_URL</code>, so it can't be
-            changed here.
+            The address is fixed for this launch by <code>STEM_SERVER_URL</code>.
           </p>
         ) : (
           <>
@@ -215,9 +213,8 @@ function ServerSection() {
               <span className="set-sub">
                 Connect to another server{' '}
                 <InfoTip label="About connecting to another server">
-                  Get the code on the other server — Settings → Server → Devices there, or{' '}
-                  <code>stem-server pair</code>. It works once. Stem connects at startup, so the
-                  move takes effect when you restart it.
+                  Get a one-time code on the other server (Settings → Server → Devices, or{' '}
+                  <code>stem-server pair</code>). The switch happens when you restart Stem.
                 </InfoTip>
               </span>
               <input
@@ -233,7 +230,7 @@ function ServerSection() {
                 type="text"
                 aria-label="Pairing code"
                 value={code}
-                placeholder="Code from that server's Settings → Server → Devices"
+                placeholder="Pairing code"
                 onChange={(e) => setCode(e.target.value)}
               />
               <div className="push-row">
@@ -247,7 +244,7 @@ function ServerSection() {
               <div className="set-row">
                 <span className="set-label">
                   <strong>Go back to this computer</strong>
-                  <em>Forget that server and its key, and run Stem's own again</em>
+                  <em>Forget that server and its key; use Stem's own again</em>
                 </span>
                 <button
                   className="link-btn"
@@ -323,9 +320,8 @@ function ExportBlock({ remote }: { remote: boolean }) {
       <div className="set-block">
         <span className="set-sub">Move or back up this Stem</span>
         <p className="muted">
-          Your chats and memory are on the server you're connected to, not on this computer, so
-          there is nothing here to write out. Back it up where it runs — <code>stem-server</code>{' '}
-          keeps everything in one folder.
+          Your chats and memory live on the server. Back up there: <code>stem-server</code> keeps
+          everything in one folder.
         </p>
       </div>
     );
@@ -336,12 +332,10 @@ function ExportBlock({ remote }: { remote: boolean }) {
       <span className="set-sub">
         Move or back up this Stem{' '}
         <InfoTip label="About moving or backing up this Stem">
-          Writes everything Stem knows — chats, memory, skills, your Files, settings and connected
-          tools — into a single file. Take it to another computer or a server and import it there,
-          or keep it as a backup. Your paired devices and this computer's own settings stay here.
-          The passphrase is what unlocks the saved tool credentials wherever the copy ends up, so
-          keep it with the copy — without it, every connected tool has to be signed in again. The
-          file itself is not encrypted, so treat it the way you'd treat a password manager's export.
+          Saves chats, memory, skills, Files, settings and connected tools to one file, to import
+          elsewhere or keep as a backup. Paired devices and this computer’s own settings stay here.
+          Keep the passphrase with the file: without it, every connected tool must sign in again.
+          The file itself isn’t encrypted, so guard it like a password manager export.
         </InfoTip>
       </span>
       <input
@@ -350,7 +344,7 @@ function ExportBlock({ remote }: { remote: boolean }) {
         aria-label="Passphrase"
         autoComplete="new-password"
         value={passphrase}
-        placeholder="Passphrase (at least 12 characters)"
+        placeholder="Passphrase (12+ characters)"
         onChange={(e) => setPassphrase(e.target.value)}
       />
       <input
@@ -377,9 +371,9 @@ function ExportBlock({ remote }: { remote: boolean }) {
             {report.secrets === 'rewrapped' &&
               ' Your connected tools stay signed in on the other side.'}
             {report.secrets === 'none' &&
-              " This computer has no keychain, so tool credentials were already unencrypted and travel as they are."}
+              ' No keychain here, so tool credentials were already unencrypted and travel as they are.'}
             {report.secrets === 'unreadable' &&
-              ' This computer can no longer open its own credential key, so connected tools will ask to be signed in again.'}
+              ' This computer can’t open its credential key, so connected tools must sign in again.'}
           </p>
           <p className="muted">Left behind on purpose:</p>
           <ul className="muted" style={{ marginTop: 0 }}>
@@ -502,8 +496,8 @@ function DevicesSection() {
       <div className="grp-head grp-head-row">
         Devices
         <InfoTip label="About devices">
-          Everything signed in to this Stem. Each device holds its own key — Stem keeps only a
-          fingerprint of it, so a key can be withdrawn but never read back out.
+          Everything signed in to this Stem. Each device keeps its own key; Stem stores only a
+          fingerprint, so a key can be withdrawn but never read.
         </InfoTip>
       </div>
       <div className="formgroup">
@@ -530,8 +524,8 @@ function DevicesSection() {
                       somebody moves them, and that is a fact about this click. */}
                   {pinned[d.id]?.length ? (
                     <em className="muted">
-                      {pinned[d.id].join(', ')} {pinned[d.id].length === 1 ? 'runs' : 'run'} here and will stop —
-                      Tools → MCP servers is where you move {pinned[d.id].length === 1 ? 'it' : 'them'}.{' '}
+                      {pinned[d.id].join(', ')} {pinned[d.id].length === 1 ? 'runs' : 'run'} here and will stop.
+                      Move {pinned[d.id].length === 1 ? 'it' : 'them'} in Tools → MCP servers.{' '}
                     </em>
                   ) : null}
                   <button className="link-btn" onClick={() => void revoke(d.id)} disabled={busy}>
@@ -546,7 +540,7 @@ function DevicesSection() {
                   className="link-btn"
                   onClick={() => setConfirming(d.id)}
                   disabled={busy || self}
-                  title={self ? 'This is the device you are using — withdrawing it would sign you out here' : undefined}
+                  title={self ? 'This device: withdrawing it would sign you out here' : undefined}
                 >
                   Withdraw
                 </button>
@@ -560,7 +554,7 @@ function DevicesSection() {
           <div className="set-row" key={`${p.label}-${p.expiresAt}`}>
             <span className="set-label">
               <strong className="muted">{p.label}</strong>
-              <em>waiting for a code to be entered · expires {new Date(p.expiresAt).toLocaleTimeString()}</em>
+              <em>code not entered yet · expires {new Date(p.expiresAt).toLocaleTimeString()}</em>
             </span>
           </div>
         ))}
@@ -578,7 +572,7 @@ function DevicesSection() {
             type="text"
             aria-label="What to call the new device"
             value={label}
-            placeholder="What to call it, e.g. Work laptop"
+            placeholder="Name, e.g. Work laptop"
             onChange={(e) => setLabel(e.target.value)}
           />
           <div className="push-row">
@@ -592,7 +586,7 @@ function DevicesSection() {
           {minted && (
             <p className="muted">
               Enter <strong style={{ letterSpacing: '0.08em' }}>{minted.code}</strong> on the new
-              device. It works once, and only until {new Date(minted.expiresAt).toLocaleTimeString()}.
+              device. It works once, until {new Date(minted.expiresAt).toLocaleTimeString()}.
             </p>
           )}
           {error && !phone && <p className="muted">{error}</p>}

@@ -125,7 +125,7 @@ export function McpApprovalCard() {
         )}
 
         {!remote && proposal.action === 'add' && (
-          <p className="muted">A local server runs this command on your machine when reloaded. Approve only if you trust it.</p>
+          <p className="muted">This command will run on your computer. Approve only if you trust it.</p>
         )}
 
         {error && <p className="error">{error}</p>}

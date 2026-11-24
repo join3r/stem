@@ -6,7 +6,7 @@
 // than reach a stylesheet.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -14,7 +14,9 @@ import {
   currentThemeState,
   ensureThemesDir,
   listThemes,
+  nativeThemeSource,
   resolveWindowBackground,
+  THEME_EXAMPLE,
   themesDir,
   watchThemes
 } from '../../src/desktop/themes';
@@ -240,13 +242,54 @@ describe('the state a window paints from', () => {
   });
 });
 
+describe('the native appearance', () => {
+  const base: ThemeState = { selected: 'system', appearance: 'system', chatLayout: 'rows', chatWidth: 'comfortable', translucent: false, custom: null };
+  const theme = (p: Partial<CustomTheme>): CustomTheme => ({ id: 'x', name: 'x', source: 'user', ...p });
+
+  it('follows the forced built-in modes and the OS otherwise', () => {
+    expect(nativeThemeSource(base)).toBe('system');
+    expect(nativeThemeSource({ ...base, selected: 'dark' })).toBe('dark');
+    expect(nativeThemeSource({ ...base, selected: 'light' })).toBe('light');
+  });
+
+  it('uses a custom theme\'s forced or only palette', () => {
+    expect(nativeThemeSource({ ...base, selected: 'x', appearance: 'dark', custom: theme({ light: {}, dark: {} }) })).toBe('dark');
+    expect(nativeThemeSource({ ...base, selected: 'x', custom: theme({ dark: {} }) })).toBe('dark');
+    expect(nativeThemeSource({ ...base, selected: 'x', custom: theme({ light: {} }) })).toBe('light');
+    expect(nativeThemeSource({ ...base, selected: 'x', custom: theme({ light: {}, dark: {} }) })).toBe('system');
+  });
+
+  it('agrees with the renderer\'s palette rules in every case', () => {
+    // A one-palette theme is that palette, whatever appearance was saved for an earlier theme.
+    expect(nativeThemeSource({ ...base, selected: 'x', appearance: 'light', custom: theme({ dark: {} }) })).toBe('dark');
+    expect(nativeThemeSource({ ...base, selected: 'x', appearance: 'dark', custom: theme({ light: {} }) })).toBe('light');
+    // A broken or missing theme falls back to the OS, as the renderer does.
+    expect(nativeThemeSource({ ...base, selected: 'x', appearance: 'dark', custom: theme({ dark: {}, problem: 'bad JSON' }) })).toBe('system');
+    expect(nativeThemeSource({ ...base, selected: 'x', appearance: 'dark', custom: null })).toBe('system');
+    expect(nativeThemeSource({ ...base, selected: 'x', appearance: 'light', custom: theme({}) })).toBe('system');
+    // Cross-check against resolvePalette for both OS appearances.
+    for (const systemDark of [false, true]) {
+      for (const appearance of ['system', 'light', 'dark'] as const) {
+        for (const custom of [theme({ dark: {} }), theme({ light: {} }), theme({ light: {}, dark: {} }), theme({ dark: {}, problem: 'x' }), null]) {
+          const state = { ...base, selected: 'x', appearance, custom };
+          const source = nativeThemeSource(state);
+          const effectiveNative = source === 'system' ? (systemDark ? 'dark' : 'light') : source;
+          const palette = resolvePalette(custom, systemDark, appearance);
+          const rendered = palette ? palette.appearance : systemDark ? 'dark' : 'light';
+          expect(effectiveNative, JSON.stringify({ systemDark, appearance, custom })).toBe(rendered);
+        }
+      }
+    }
+  });
+});
+
 describe('the window chrome color', () => {
   const none: ThemeState = { selected: 'system', appearance: 'system', chatLayout: 'rows', chatWidth: 'comfortable', translucent: false, custom: null };
 
   it('follows the OS for system and the palette for forced modes', () => {
     expect(resolveWindowBackground(none, false)).toBe('#efece5');
-    expect(resolveWindowBackground(none, true)).toBe('#1b1916');
-    expect(resolveWindowBackground({ selected: 'dark', appearance: 'system', chatLayout: 'rows', chatWidth: 'comfortable', translucent: false, custom: null }, false)).toBe('#1b1916');
+    expect(resolveWindowBackground(none, true)).toBe('#161411');
+    expect(resolveWindowBackground({ selected: 'dark', appearance: 'system', chatLayout: 'rows', chatWidth: 'comfortable', translucent: false, custom: null }, false)).toBe('#161411');
     expect(resolveWindowBackground({ selected: 'light', appearance: 'system', chatLayout: 'rows', chatWidth: 'comfortable', translucent: false, custom: null }, true)).toBe('#efece5');
   });
 
@@ -258,7 +301,7 @@ describe('the window chrome color', () => {
     });
     expect(resolveWindowBackground(theme({ panel: '#101820' }), false)).toBe('#101820');
     expect(resolveWindowBackground(theme({ paper: '#101820' }), false)).toBe('#101820');
-    expect(resolveWindowBackground(theme({ panel: 'rgb(1, 2, 3)' }), false)).toBe('#1b1916');
+    expect(resolveWindowBackground(theme({ panel: 'rgb(1, 2, 3)' }), false)).toBe('#161411');
     // A broken selection falls back to the OS, not to the broken file's appearance.
     const broken: ThemeState = {
       selected: 'custom:t',
@@ -299,7 +342,46 @@ describe('the example file', () => {
   });
 });
 
-describe('watching the folder', () => {
+/**
+ * Whether this machine delivers file-change events at all. Sandboxed runners
+ * (and some container filesystems) accept fs.watch() but never fire it; there
+ * the folder-watch tests can only time out, which says nothing about Stem. They
+ * are skipped, loudly, instead of failing as if the watcher were broken.
+ */
+async function fileEventsWork(): Promise<boolean> {
+  const probe = mkdtempSync(join(tmpdir(), 'stem-fsevents-'));
+  try {
+    return await new Promise<boolean>((resolve) => {
+      let w: ReturnType<typeof watch> | null = null;
+      const timers: ReturnType<typeof setTimeout>[] = [];
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        timers.forEach(clearTimeout);
+        w?.close();
+        resolve(ok);
+      };
+      try {
+        w = watch(probe, () => done(true));
+        // Some runners hand out watchers that then fail asynchronously (EMFILE,
+        // ENOSPC…): that also means no file events here.
+        w.on('error', () => done(false));
+      } catch {
+        return done(false);
+      }
+      // Same warm-up the tests use, then a write, then up to 3 s for an event.
+      timers.push(setTimeout(() => writeFileSync(join(probe, 'x'), 'x'), 300));
+      timers.push(setTimeout(() => done(false), 3300));
+    });
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+}
+const FILE_EVENTS = await fileEventsWork();
+if (!FILE_EVENTS) console.warn('themes.test: this runner delivers no file-change events; skipping the folder-watch tests.');
+
+describe.skipIf(!FILE_EVENTS)('watching the folder', () => {
   // fs.watch on macOS comes up asynchronously: a write in the first moments after
   // watch() can precede the event stream, and a loaded CI box widens that gap.
   // The app never edits a file that soon after boot; the test just waits it out.
@@ -347,5 +429,40 @@ describe('watching the folder', () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe('the starter theme file', () => {
+  // _example.json is what people copy to make a theme. If its colours drift
+  // from the built-in palette, every copied theme quietly brings back old
+  // values (the pre-contrast-fix muted, warn and danger, for one).
+  const css = readFileSync(join(__dirname, '../../src/renderer/styles.css'), 'utf8');
+  const block = (opener: string): Record<string, string> => {
+    const start = css.indexOf(opener);
+    const body = css.slice(start + opener.length, css.indexOf('\n}', start));
+    const out: Record<string, string> = {};
+    for (const m of body.matchAll(/--([a-z-]+):\s*([^;]+);/g)) out[m[1]!] = m[2]!.trim();
+    return out;
+  };
+  const builtIn = { light: block(':root {'), dark: block(":root[data-theme='dark'] {") };
+
+  it('matches the built-in palette of each appearance, token by token', () => {
+    for (const appearance of ['light', 'dark'] as const) {
+      const example = THEME_EXAMPLE[appearance] as Record<string, string>;
+      let compared = 0;
+      for (const [token, value] of Object.entries(example)) {
+        const css = builtIn[appearance][token];
+        if (css === undefined || css.startsWith('var(') || css.startsWith('color-mix(')) continue;
+        expect(value, `${appearance} --${token}`).toBe(css);
+        compared++;
+      }
+      expect(compared).toBeGreaterThan(15);
+    }
+  });
+
+  it('paints the window with the built-in panel colour', () => {
+    const none: ThemeState = { selected: 'dark', appearance: 'system', chatLayout: 'rows', chatWidth: 'comfortable', translucent: false, custom: null };
+    expect(resolveWindowBackground(none, false)).toBe(builtIn.dark.panel);
+    expect(resolveWindowBackground({ ...none, selected: 'light' }, true)).toBe(builtIn.light.panel);
   });
 });

@@ -291,12 +291,9 @@ export function OnboardingGate({
         {state.step === 'welcome' && (
           <>
             <h1>Welcome to Stem</h1>
-            <p>An AI assistant on your {DEVICE} that uses your own AI account.</p>
+            <p>An AI assistant on your {DEVICE}.</p>
             <p className="gate-sub">
-              Sign in with a ChatGPT or Grok subscription, use an API key (Anthropic, OpenAI,
-              OpenRouter), or run local models with Ollama or LM Studio. Stem stores your chats, files,
-              and memory on this {DEVICE}, not on a Stem cloud. What you send to a cloud model goes to
-              that provider; with a local model, nothing leaves the {DEVICE}.
+              Use a ChatGPT or Grok subscription, a pay-per-use API key, or a local model. Stem stores your chats and memory on this {DEVICE}; cloud models and web tools see what you send them.
             </p>
             <button className="primary" onClick={() => dispatch({ type: 'continue' })}>
               Get started
@@ -312,8 +309,8 @@ export function OnboardingGate({
                 {deepLink
                   ? `Your ${PROVIDER_LABELS[deepLink]} session expired. Reconnect to keep going.`
                   : reauthMessage
-                    ? `Stem's connection to your AI account stopped working: ${reauthMessage}`
-                    : 'Stem needs you to sign in to your AI account again.'}
+                    ? `Your AI account disconnected: ${reauthMessage}`
+                    : 'Your AI account needs a new sign-in.'}
               </p>
             )}
             <div className="gate-providers">
@@ -335,8 +332,7 @@ export function OnboardingGate({
                     Reconnect Claude
                   </button>
                   <span className="gate-hint">
-                    Claude plans don't cover third-party apps like Stem: Anthropic bills this from
-                    extra usage. An Anthropic API key is the supported way to use Claude.
+                    Billed as extra usage, not your plan.
                   </span>
                 </>
               )}
@@ -366,8 +362,7 @@ export function OnboardingGate({
           <>
             <h1>Waiting for your browser…</h1>
             <p className="gate-sub">
-              We opened {providerLabel}'s sign-in page in your browser. Finish signing in there — Stem
-              will continue automatically.
+              Finish signing in to {providerLabel} in your browser.
             </p>
             {state.deviceCode && (
               <p className="gate-sub">
@@ -377,7 +372,7 @@ export function OnboardingGate({
             )}
             {state.authUrl && (
               <p className="gate-hint">
-                Nothing happened? Open this link yourself:
+                Or open this link:
                 <br />
                 <code className="login-cmd">{state.authUrl}</code>
               </p>
@@ -411,7 +406,7 @@ export function OnboardingGate({
         {state.step === 'finishing' && (
           <>
             <h1>Setting things up…</h1>
-            <p className="gate-sub">Signed in. Picking a default model and starting the assistant.</p>
+            <p className="gate-sub">Starting the assistant.</p>
           </>
         )}
 
@@ -419,9 +414,7 @@ export function OnboardingGate({
           <>
             <h1>One last step</h1>
             <p className="gate-sub">
-              Quick Chat is Stem's overlay — summon it with a keyboard shortcut from inside any app.
-              This is a Wayland session, where an app can't claim a shortcut for itself, so add one in
-              your system's keyboard settings that runs this command:
+              On Wayland, set a system shortcut for Quick Chat that runs:
             </p>
             <code className="pair-cmd gate-cmd">{waylandShortcut.summonCommand}</code>
             <div className="gate-form-actions">
@@ -438,7 +431,7 @@ export function OnboardingGate({
                 Start using Stem
               </button>
             </div>
-            <p className="gate-hint">You can find this again under Settings → App → Quick Chat.</p>
+            <p className="gate-hint">Also in Settings → App → Quick Chat.</p>
           </>
         )}
 
@@ -447,7 +440,7 @@ export function OnboardingGate({
             <h1>Sign-in didn't finish</h1>
             <p className="error">{state.error}</p>
             <p className="gate-hint">
-              If another sign-in was already running (here or in a terminal), close it and try again.
+              Check the details, close any other sign-in window, and try again.
             </p>
             <button className="primary" onClick={() => dispatch({ type: 'backToChoice' })}>
               Try again
@@ -514,6 +507,17 @@ const IS_DEFAULT_URL = (url: string): boolean =>
  * model IDs unlock it too — and when the probe does list models, the IDs stay
  * untyped so the endpoint keeps being discovered after setup, like Ollama is.
  */
+/** 'local' for this machine (localhost, 127.x, ::1), the host name for any other, null when unparsable. */
+function urlHost(raw: string): string | null {
+  try {
+    const host = new URL(raw.trim()).hostname.replace(/^\[|\]$/g, '');
+    if (host === 'localhost' || host === '::1' || /^127\./.test(host)) return 'local';
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
 function LocalServerForm({
   onDone,
   onFail,
@@ -609,13 +613,15 @@ function LocalServerForm({
       <p className="gate-sub">
         {custom ? (
           <>
-            Point Stem at any OpenAI-compatible endpoint — a gateway, a proxy, a server on your network. Enter its URL,
-            a key if it needs one, and the model IDs to offer.
+            Any OpenAI-compatible endpoint.
           </>
         ) : (
           <>
-            Chat with models running on this {DEVICE} — nothing leaves your machine. Start {providerName(server)}, then
-            test the connection.
+            {urlHost(baseUrl) === null
+              ? `Start ${providerName(server)}, then test.`
+              : urlHost(baseUrl) === 'local'
+                ? `${providerName(server)} on the computer running Stem answers your chats, so they don’t go to a cloud model. Web search and connected tools can still go online. Start it, then test.`
+                : `Your chats go to the computer at ${urlHost(baseUrl)}. Start ${providerName(server)} there, then test.`}
           </>
         )}
       </p>
@@ -650,7 +656,7 @@ function LocalServerForm({
             <input
               type="password"
               aria-label="API key"
-              placeholder="API key (leave empty if the server needs none)"
+              placeholder="API key (if needed)"
               value={apiKey}
               onChange={(e) => {
                 invalidateTest();
@@ -660,14 +666,11 @@ function LocalServerForm({
             <input
               type="text"
               aria-label="Model IDs"
-              placeholder="Model IDs, comma-separated — or empty to use the server’s own list"
+              placeholder="Model IDs, comma-separated"
+              title="Only needed if Test connection finds no models"
               value={models}
               onChange={(e) => setModels(e.target.value)}
             />
-            <p className="gate-hint">
-              Leave these empty when Test connection finds models: Stem then keeps using whatever the endpoint
-              lists. Type them yourself when the endpoint lists nothing.
-            </p>
           </>
         )}
         {test && (
@@ -680,13 +683,13 @@ function LocalServerForm({
                 ? `Found ${modelCount} model${modelCount === 1 ? '' : 's'}.` +
                   (test.skippedNoTools ? ` ${test.skippedNoTools} hidden (no tool support).` : '')
                 : test.skippedNoTools
-                  ? `The server only has models without tool support — Stem needs a tool-capable model (e.g. llama3.1 or qwen2.5).`
+                  ? `Stem needs a model with tool support. Try llama3.1 or qwen2.5.`
                   : custom
-                    ? `The endpoint answered but listed no models — enter the model IDs above.`
-                    : `The server is running but has no models yet — pull/download one first.`
+                    ? `No models listed. Enter model IDs above.`
+                    : `The server has no models yet. Download one first.`
               : custom
-                ? `Couldn't list models (${test.error}) — enter the model IDs above and continue.`
-                : test.error}
+                ? `Couldn't list models (${test.error}). Enter model IDs above.`
+                : `Couldn't reach ${providerName(server)} there (${test.error}). Is it running?`}
           </p>
         )}
         <div className="gate-form-actions">
@@ -714,11 +717,13 @@ function ApiKeyForm({
 }) {
   const keyRef = useRef<HTMLInputElement>(null);
   const providerRef = useRef<HTMLSelectElement>(null);
+  // Save with an empty field used to do nothing at all; say what is missing.
+  const [missing, setMissing] = useState(false);
   return (
     <>
       <h1>Use an API key</h1>
       <p className="gate-sub">
-        Paste a key from your Anthropic, OpenAI, or OpenRouter account. It's stored only on this {DEVICE}.
+        A pay-per-use key from Anthropic, OpenAI or OpenRouter. Stem stores it with your sign-ins and sends it only to that provider.
       </p>
       <form
         className="gate-form"
@@ -727,6 +732,10 @@ function ApiKeyForm({
           const key = keyRef.current?.value.trim();
           const provider = (providerRef.current?.value as ApiKeyProviderId) ?? 'anthropic';
           if (key) onSave(provider, key);
+          else {
+            setMissing(true);
+            keyRef.current?.focus();
+          }
         }}
       >
         <select ref={providerRef} defaultValue="anthropic" aria-label="API key provider">
@@ -736,7 +745,21 @@ function ApiKeyForm({
             </option>
           ))}
         </select>
-        <input ref={keyRef} type="password" placeholder="sk-…" autoFocus />
+        <input
+          ref={keyRef}
+          type="password"
+          placeholder="sk-…"
+          aria-label="API key"
+          aria-invalid={missing || undefined}
+          aria-describedby={missing ? 'api-key-missing' : undefined}
+          onChange={() => missing && setMissing(false)}
+          autoFocus
+        />
+        {missing && (
+          <p id="api-key-missing" className="error" role="alert">
+            Paste your API key first.
+          </p>
+        )}
         <div className="gate-form-actions">
           <button type="button" className="push" onClick={onBack}>
             Back

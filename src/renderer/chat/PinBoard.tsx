@@ -157,7 +157,7 @@ export function PinBoard({
           {editing === 'new' && (
             <NoteEditor
               initial=""
-              placeholder="A note for this chat — the model sees it too"
+              placeholder="Note (the model sees it)"
               onCancel={() => setEditing(null)}
               onSave={async (text) => {
                 if (await board.add({ kind: 'note', text })) setEditing(null);
@@ -283,7 +283,7 @@ function PinRow({
             type="button"
             className="message-action"
             aria-label="Rename"
-            title="Rename — the short name in the collapsed board"
+            title="Rename"
             onClick={() => setRenaming(true)}
           >
             <Tag size={13} />
@@ -339,7 +339,7 @@ function LabelEditor({
       autoFocus
       value={label}
       maxLength={60}
-      placeholder="Short name — leave empty to let Stem name it"
+      placeholder="Short name (optional)"
       aria-label="Pin name"
       onChange={(e) => setLabel(e.target.value)}
       onBlur={onCancel}

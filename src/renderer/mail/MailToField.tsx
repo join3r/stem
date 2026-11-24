@@ -175,7 +175,7 @@ export function MailToField({
               <button
                 type="button"
                 className="mail-to-token-btn"
-                title={`Make ${name(id)} lead — it gets your mail and answers you`}
+                title={`Make ${name(id)} lead (gets your mail, answers you)`}
                 aria-label={`Make ${name(id)} lead`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -206,7 +206,7 @@ export function MailToField({
           onPick={(id) => onChange([...to, id])}
           onBackspaceEmpty={() => to.length && remove(to[to.length - 1])}
           placeholder={to.length ? addPlaceholder : 'Type a persona’s name'}
-          hint="↑↓ to pick · ↵ to add · the crown makes a name lead"
+          hint="↑↓ pick · ↵ add · crown sets the lead"
           inputRef={inputRef}
           openRef={openRef}
         />
@@ -216,7 +216,7 @@ export function MailToField({
           ? `${name(lead)} gets your mail and answers you.${
               others.length ? ` ${others.join(', ')} ${others.length === 1 ? 'joins' : 'join'} when ${name(lead)} asks.` : ''
             }`
-          : 'Add at least one persona — the first one leads.'}
+          : 'Add a persona. The first one leads.'}
       </p>
     </div>
   );

@@ -22,7 +22,7 @@
 
 ## Answers you can scan
 
-Replies render as MDX. You get charts, stat tiles, sortable tables, side-by-side comparisons, diagrams, step lists, quizzes and forms when the question calls for one, and a plain paragraph when it doesn't. Any chat can switch to Markdown.
+Replies come as charts, stat tiles, sortable tables, comparisons, diagrams, step lists, quizzes or forms when the question calls for one, and a plain paragraph when it doesn't. Any chat can switch to plain Markdown.
 
 <table>
   <tr>
@@ -54,14 +54,14 @@ Replies render as MDX. You get charts, stat tiles, sortable tables, side-by-side
 
 ## Memory you can audit
 
-Stem pulls durable facts out of your chats and folders. Each message gets only the facts that matter for it, ranked on your machine by bundled models (the EmbeddingGemma 2 embedder, a Qwen3 reranker and Stem's own GTE Memory model). Every fact shows where it came from and whether the last answer used it. Pin, confirm or forget any of them, or switch memory off.
+Stem remembers what matters from your chats and folders and brings it up when it's relevant, so you don't repeat yourself. Every fact shows where it came from and whether the last answer used it. Pin, confirm or forget any of them, or switch memory off. Picking the facts for each message runs inside Stem (on your computer, or on your Stem server if you run one), not at a model provider; the facts it picks then go to the chat model with your message.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/memory-dark.png">
   <img alt="A dinner suggestion that respects a vegetarian partner and a peanut allergy, next to the stored facts, the three it used marked Injected" src="docs/screenshots/memory-light.png">
 </picture>
 
-Stem also keeps a short summary of you, written from your facts and from how you write, and sends it with every chat that can see your memory. You can edit it or switch it off. A deep check reads every fact against where it came from, fixes what it can prove, and mails you the rest: questions you answer with a click, and facts to keep or retire.
+Stem also keeps a short summary of you, built from your facts and how you write, and sends it with every chat that can see your memory. Edit it or switch it off. A deep check compares each fact with its source, fixes what it can prove, and mails you the rest as one-click questions.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/memory-check-dark.png">
@@ -70,7 +70,7 @@ Stem also keeps a short summary of you, written from your facts and from how you
 
 ## Your folders, read in place
 
-Connect an Obsidian vault, a repo or a folder of invoices. Stem reads the files where they live and indexes them locally. Say what kind of folder it is (notes, code, documents, confidential) and Stem fills in the settings, or let it look inside and suggest them. Folders are read-only until you allow writes, and you decide per folder whether Stem may learn from it.
+Connect an Obsidian vault, a repo or a folder of invoices. Stem reads the files where they live and indexes them locally. Say what kind of folder it is, or let Stem look inside and suggest settings. Folders are read-only until you allow writes, and you decide per folder whether Stem learns from it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/folders-dark.png">
@@ -79,14 +79,14 @@ Connect an Obsidian vault, a repo or a folder of invoices. Stem reads the files 
 
 ## Personas and mail
 
-A persona is a saved setup: instructions, model, tools, MCP servers, memory, a coding agent or a computer it may drive. You mail it like a colleague and the reply lands in the Inbox, newest on top. Scheduled tasks report here too, and only when they found something.
+A persona is a saved setup: instructions, model, tools, memory, a coding agent or a computer it may drive. Mail it like a colleague and the reply lands in the Inbox. Scheduled tasks report there too, when they find something.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mail-dark.png">
   <img alt="The Bookkeeper persona's reply naming an overdue invoice with a reminder draft, the Inbox on the right" src="docs/screenshots/mail-light.png">
 </picture>
 
-A persona allowed to start helpers splits a big job. It starts named agents from your other personas, each works one piece, and you get one answer with their mails folded in under it.
+A persona allowed to start helpers splits a big job among your other personas. You get one answer, with their mails folded in under it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mail-agents-dark.png">
@@ -95,7 +95,7 @@ A persona allowed to start helpers splits a big job. It starts named agents from
 
 ## Quick Chat
 
-A global shortcut opens Quick Chat over whatever app you're in. Ask, hit Enter, and it gets out of the way. A pill in the corner tells you when the answer is ready.
+A global shortcut opens Quick Chat over any app. Ask, press Enter, and it gets out of the way; a pill in the corner says when the answer is ready.
 
 <p align="center">
   <picture>
@@ -115,8 +115,8 @@ A global shortcut opens Quick Chat over whatever app you're in. Ask, hit Enter, 
 - **Computer control (alpha).** A persona pinned to your Mac can work in its apps, including windows on another Space or behind other windows. macOS 14 or newer.
 - **Skill recorder (alpha).** Record yourself doing a task on the Mac. Stem writes it up as a draft skill, and a practice run tries it before you save it.
 - **Browser control.** The Stem extension for Chrome, Arc, Dia, Brave, Edge and Chromium lets Stem use your own signed-in browser in background tabs, on a Mac or Linux.
-- **Scheduled tasks.** Ask for "every weekday at 8, check…" and you get a cron job. Each run starts in a fresh thread.
-- **Shell commands.** A safety check runs what you asked for and turns the rest back. You decide only after repeated refusals, and you can always allow commands by name or pattern.
+- **Scheduled tasks.** Ask for "every weekday at 8, check…" and it becomes a recurring task. Each run starts fresh and reports by mail.
+- **Shell commands.** A safety check runs what you asked for and refuses the rest; after repeated refusals it asks you. You can allow commands by name or pattern.
 - **MCP servers and skills.** Add MCP servers by command or URL, OAuth included. Stem writes skills from work that went well and rewrites the ones that failed.
 - **Pinboard.** Pin a message, a highlighted phrase or your own note to the top of a chat. Stem keeps the board in context for the rest of that chat.
 - **Private chats.** A private chat doesn't read your memory and teaches it nothing.

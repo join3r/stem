@@ -103,7 +103,7 @@ export function Diagram({ title, source, live = false }: { title?: string; sourc
         <div className="mdx-diagram-svg" dangerouslySetInnerHTML={{ __html: svg }} />
       ) : failed ? (
         <>
-          <div className="mdx-diagram-note">Couldn’t draw this diagram; here is its source.</div>
+          <div className="mdx-diagram-note">Couldn’t draw this diagram. Source:</div>
           <CodeBlock lang="mermaid" value={code} />
         </>
       ) : (

@@ -94,7 +94,7 @@ function RunningRow({
       {entry.conversationId && (
         <button
           className="icon-action sm mail-stop activity-row-stop"
-          title="Stop — drop queued deliveries and interrupt the running personas"
+          title="Stop personas and drop queued mail"
           aria-label="Stop this mail conversation"
           onClick={(e) => {
             // The row itself opens the conversation; stopping must not.
@@ -244,8 +244,7 @@ export function ActivityIndicator({
           )}
           {snapshot.history.length === 0 && !running && (
             <p className="activity-empty">
-              Nothing has run yet. Stem indexes, embeds and distils in the background when you
-              are idle — anything it does will be listed here.
+              Nothing has run yet. Background work shows here.
             </p>
           )}
           {snapshot.history.length > 0 && (

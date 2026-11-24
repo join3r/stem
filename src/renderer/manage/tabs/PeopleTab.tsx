@@ -279,7 +279,7 @@ export function PeopleTab() {
                   id="person-stem"
                   className="vfield"
                   value={p.stemAddress}
-                  placeholder="Optional — their address if they use Stem"
+                  placeholder="Their Stem address, if any"
                   onChange={(e) => setDraft({ ...p, stemAddress: e.target.value })}
                 />
               </Field>
@@ -287,7 +287,7 @@ export function PeopleTab() {
                 <ListInput
                   id="person-emails"
                   value={p.emails}
-                  placeholder="peter@example.com — separated by commas"
+                  placeholder="peter@example.com, …"
                   onChange={(emails) => setDraft({ ...p, emails })}
                 />
               </Field>
@@ -306,7 +306,7 @@ export function PeopleTab() {
                   className="ci-textarea"
                   rows={4}
                   value={p.notes}
-                  placeholder="Anything Stem should keep in mind when this person comes up."
+                  placeholder="What Stem should keep in mind"
                   onChange={(e) => setDraft({ ...p, notes: e.target.value })}
                 />
               </Field>
@@ -315,11 +315,11 @@ export function PeopleTab() {
           {tab === 'facts' && (
             <div className="people-facts">
               {!saved ? (
-                <p className="muted">Save first; then every fact that names them shows here.</p>
+                <p className="muted">Save first to see the facts that name them.</p>
               ) : facts === null ? (
                 <p className="muted">Loading…</p>
               ) : facts.length === 0 ? (
-                <p className="muted">No facts name them yet. Stem learns them from your chats, or add an alias the facts use.</p>
+                <p className="muted">No facts name them yet. Stem learns them from chats, or add an alias.</p>
               ) : (
                 <ul>
                   {facts.map((f) => (
@@ -371,9 +371,8 @@ export function PeopleTab() {
           <>
             {' '}
             <InfoTip label="About people">
-              The people in your life Stem should know about. When a chat or mail names one of them, Stem gets their
-              details, your notes and everything memory says about them. Facts belong to a person when they name them,
-              so add the nicknames you use as aliases.
+              People Stem should know. When a chat or mail names someone here, Stem gets their details, your notes
+              and the facts that name them. Add nicknames as aliases so those facts match.
             </InfoTip>{' '}
             <button
               type="button"
@@ -428,7 +427,7 @@ export function PeopleTab() {
       )}
       {active.length === 0 && suggestions.length === 0 && (
         <p className="muted ld-empty">
-          {q ? 'No one matches.' : 'No people yet. Add someone, or let Stem suggest the people your memory already names.'}
+          {q ? 'No one matches.' : 'No people yet. Add someone, or let Stem suggest people from memory.'}
         </p>
       )}
     </div>

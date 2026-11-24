@@ -58,6 +58,9 @@ export function registerAuthIpc(deps: IpcDeps): void {
   });
   registerServer('auth:setApiKey', async (_e, provider: ApiKeyProviderId, key: string) => {
     if (deps.e2e) {
+      // Test seam: a key containing "e2e-reject" is refused the way a provider
+      // refuses a bad key, so the wizard's error and retry path can be driven.
+      if (key.includes('e2e-reject')) return { ok: false, error: 'Invalid API key (401). Check the key and try again.' };
       const status = await deps.runtime().login();
       void deps.scheduler()?.start(); // mirror onAuthenticated()
       return { ok: true, status };
@@ -97,6 +100,8 @@ export function registerAuthIpc(deps: IpcDeps): void {
   registerServer(
     'providers:testLocal',
     async (_e, _id: LocalProviderId, baseUrl: string, apiKey?: string, api?: LocalProviderApi, deviceId?: string | null) => {
+      // Test seam: an address containing "e2e-unreachable" fails like a server that is not running.
+      if (deps.e2e && baseUrl.includes('e2e-unreachable')) return { ok: false, error: 'connect ECONNREFUSED' };
       if (deps.e2e) return { ok: true, models: ['stem-e2e-model'] };
       return deviceId ? probeLocalProviderOn(deviceId, baseUrl, apiKey ?? undefined, api ?? undefined) : probeLocalProvider(baseUrl, apiKey, api);
     }

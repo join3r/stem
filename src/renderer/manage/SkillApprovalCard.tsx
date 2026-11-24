@@ -85,8 +85,8 @@ export function SkillApprovalCard() {
 
         <p className="muted">
           {proposal.isPatch
-            ? 'This replaces the saved skill of the same name. Stem follows it on later turns, so fix anything wrong before accepting.'
-            : 'Stem wants to save this procedure and follow it on later turns. Edit anything that looks wrong before accepting.'}
+            ? 'Replaces the saved skill with this name. Stem will follow it, so fix anything wrong first.'
+            : 'Stem wants to save these steps and follow them later. Fix anything wrong first.'}
         </p>
 
         <label className="skill-approval-field">

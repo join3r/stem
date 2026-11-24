@@ -113,8 +113,7 @@ export function PairPhoneDialog({
 
         {expired ? (
           <p className="muted">
-            This code has expired. Codes last ten minutes, so nothing that has been sitting on a
-            screen for longer can still be spent — take a fresh one.
+            This code expired (codes last ten minutes). Get a new one.
           </p>
         ) : (
           <>
@@ -134,14 +133,12 @@ export function PairPhoneDialog({
               </>
             ) : link ? (
               <p className="muted">
-                This server’s address is too long to fit in a scannable code. Type the code and the
-                address into Stem on your phone instead — they pair exactly the same way.
+                The address is too long for a QR code; type the code and address on your phone instead.
               </p>
             ) : (
               <p className="muted">
-                This Stem runs on this computer, at an address only this computer can reach, so
-                there is no code to scan. Your phone needs an address it can get to — Stem running
-                on a server, or this machine reachable over your network — and then the code below.
+                Your phone can’t reach Stem on this computer. Run Stem on a server or make this computer
+                reachable on your network, then use the code below.
               </p>
             )}
 
@@ -167,8 +164,7 @@ export function PairPhoneDialog({
               <dd>{remainingLabel(remaining)} · works once</dd>
             </dl>
             <p className="muted">
-              It will show up as “{minted.label}” under Devices, and can be withdrawn there at any
-              time.
+              It shows up as “{minted.label}” under Devices, where you can remove it any time.
             </p>
           </>
         )}

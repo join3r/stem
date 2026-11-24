@@ -662,8 +662,8 @@ export function QuickChat() {
         onClick={() => toggleWebSearch(!searchOn)}
         title={
           searchOn
-            ? 'Web search on — Stem may search the live web, with citations'
-            : 'Web search off — Stem answers from what it already knows'
+            ? 'Web search on: may search the live web, with citations'
+            : 'Web search off: answers from what it already knows'
         }
       >
         <Globe size={13} /> Web
@@ -681,7 +681,7 @@ export function QuickChat() {
             <Sparkles className="qc-mark" size={18} />
             {tabs ? <TabStrip tabs={tabs} onClose={closeTab} /> : <span className="qc-spacer" />}
             {tabs && (
-              <button className="qc-act" title="Shrink to a pill beside the window (⌘M)" aria-label="Shrink" onClick={() => void window.stem.minimizeQuickChat()}>
+              <button className="qc-act" title="Shrink to a pill (⌘M)" aria-label="Shrink" onClick={() => void window.stem.minimizeQuickChat()}>
                 <Minus size={15} />
               </button>
             )}
@@ -827,7 +827,7 @@ export function QuickChat() {
                 type="button"
                 className={serviceTier === 'priority' ? 'active' : ''}
                 onClick={() => setServiceTier(serviceTier === 'priority' ? null : 'priority')}
-                title={`${fastTier?.description ?? '1.5× speed, increased usage'} — off means standard speed`}
+                title={`${fastTier?.description ?? '1.5× speed, increased usage'}; off is standard speed`}
               >
                 <Zap size={13} /> Fast
               </button>
@@ -839,7 +839,7 @@ export function QuickChat() {
               type="button"
               className={noteMode ? 'active' : ''}
               onClick={toggleNoteMode}
-              title="Save a note to memory — or type /note or //"
+              title="Save a note to memory"
             >
               <NotebookPen size={13} /> Note
             </button>
@@ -955,7 +955,7 @@ function TabStrip({ tabs, onClose }: { tabs: QuickChatTabs; onClose(id: string):
       <button
         type="button"
         className="qc-act"
-        title={tabs.canAdd ? 'New tab about this window (⌘T)' : 'This window has as many tabs as it can hold'}
+        title={tabs.canAdd ? 'New tab about this window (⌘T)' : 'Tab limit reached'}
         aria-label="New tab"
         disabled={!tabs.canAdd}
         onClick={() => void window.stem.newQuickChatTab()}
@@ -1057,7 +1057,7 @@ function WindowChip({
           {upload?.state === 'failed' ? (
             // The early upload failed; Send carries the bytes the old way.
             <small className="qc-chip-upload-error" title={upload.error}>
-              Picture didn't upload ahead ({upload.error}). It will go with the question.
+              Picture upload failed ({upload.error}); retrying on send.
             </small>
           ) : (
             <small>{what}</small>
@@ -1088,7 +1088,7 @@ function WindowChip({
             offerError ??
             (suggestion.kind === 'enable'
               ? `Your ${suggestion.server} server covers ${suggestion.entry.name} but is turned off`
-              : `${suggestion.entry.name} publishes an official MCP server. Connected, Stem can read and act in ${suggestion.entry.name} beyond this window.`)
+              : `Connect ${suggestion.entry.name}’s official MCP server to let Stem act in it beyond this window.`)
           }
         >
           <PlugZap size={13} />
@@ -1112,7 +1112,7 @@ function WindowChip({
           <button
             type="button"
             className="qc-act"
-            title="Not now — don't offer this again"
+            title="Don't offer again"
             aria-label="Not now"
             onClick={() => onDismissOffer(suggestion.entry.id)}
           >

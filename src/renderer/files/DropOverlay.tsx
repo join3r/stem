@@ -170,7 +170,7 @@ export function DropOverlay({ onDropToChat, target }: DropOverlayProps) {
           </div>
           <span className="dz-eyebrow">{target === 'mail' ? 'This mail' : 'This chat'}</span>
           <h3>{target === 'mail' ? 'Attach to this mail' : 'Add to this conversation'}</h3>
-          <p>{target === 'mail' ? 'Goes out with the draft you’re writing.' : 'Stem reads it here, just for now.'}</p>
+          <p>{target === 'mail' ? 'Sent with your draft.' : 'Used in this chat only.'}</p>
         </div>
 
         <div className="drop-divider" />
@@ -183,7 +183,7 @@ export function DropOverlay({ onDropToChat, target }: DropOverlayProps) {
             <div className="dz-text">
               <span className="dz-eyebrow">{single ? 'Your Files' : 'Files · root'}</span>
               <h4>{single ? 'Add to Files' : 'Top level'}</h4>
-              <p>Straight into your Files folder.</p>
+              <p>Into your Files folder.</p>
             </div>
           </div>
 

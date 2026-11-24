@@ -321,17 +321,36 @@ export function Field({ label, htmlFor, children }: { label: ReactNode; htmlFor?
 /** A delete that asks once, in place: the first click arms it, the second acts. */
 export function ConfirmDelete({ label, icon, onConfirm }: { label: string; icon: ReactNode; onConfirm: () => void }) {
   const [armed, setArmed] = useState(false);
+  const iconRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
   useEffect(() => {
+    if (!armed && refocus.current) {
+      refocus.current = false;
+      iconRef.current?.focus();
+    }
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 4000);
     return () => clearTimeout(t);
   }, [armed]);
   return armed ? (
-    <button type="button" className="ld-confirm" onClick={onConfirm}>
+    <button
+      type="button"
+      className="ld-confirm"
+      onClick={onConfirm}
+      // Escape backs out of the armed delete at once, like any other confirm.
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          refocus.current = true;
+          setArmed(false);
+        }
+      }}
+    >
       {label}?
     </button>
   ) : (
-    <button type="button" className="icon-action sm danger" title={label} aria-label={label} onClick={() => setArmed(true)}>
+    <button ref={iconRef} type="button" className="icon-action sm danger" title={label} aria-label={label} onClick={() => setArmed(true)}>
       {icon}
     </button>
   );

@@ -56,10 +56,10 @@ export function UpdateModal({
         </div>
         <p className="task-alert-message">
           {ready
-            ? `It's downloaded. Restart Stem to finish updating — or keep working, and it installs when you quit.`
+            ? `Restart now, or it installs when you quit.`
             : update.state === 'error'
-              ? `You're running ${update.appVersion}. Stem tried to update itself but couldn't (${update.error}), so grab the new one from the release page and install it over this one.`
-              : `You're running ${update.appVersion}. This build can't update itself, so grab the new one from the release page and install it over this one.`}
+              ? `You have ${update.appVersion}. The update failed (${update.error}); install the new one from the release page.`
+              : `You have ${update.appVersion}. This build can't update itself; install the new one from the release page.`}
         </p>
         <div className="mcp-approval-actions">
           <button className="push" onClick={onLater}>

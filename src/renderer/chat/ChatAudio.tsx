@@ -204,7 +204,7 @@ export function ChatAudioCard({ audio, src }: { audio: ChatAudioRef; src?: strin
     return (
       <div className="chat-audio chat-audio-failed">
         <TriangleAlert size={16} />
-        <span>This audio is no longer available</span>
+        <span>Audio no longer available</span>
       </div>
     );
   }

@@ -290,7 +290,7 @@ function AttachmentChips({
             stages[i]?.state === 'uploading'
               ? 'Uploading…'
               : stages[i]?.state === 'failed'
-                ? `${stages[i]?.error ?? 'Upload failed'} — tried again when you send`
+                ? `${stages[i]?.error ?? 'Upload failed'}; retried when you send`
                 : undefined
           }
         >
@@ -508,7 +508,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
       )}
       {p.status === 'failed' && (
         <>
-          <p className="mail-pending-error">{p.error || 'The server didn’t answer.'} Your text is safe.</p>
+          <p className="mail-pending-error">{p.error || 'The server didn’t answer.'} Your text is kept.</p>
           <div className="mail-pending-actions">
             <button
               type="button"
@@ -547,7 +547,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
               <strong>{name(m.from)}</strong>
               <span className="mail-item-to">→ {m.to.map(name).join(', ')}</span>
               {m.filed && (
-                <span className="mail-item-stale" title="Arrived after the answer was sent; filed here without starting another turn">
+                <span className="mail-item-stale" title="Arrived after the reply">
                   after the answer
                 </span>
               )}
@@ -569,7 +569,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
           e.stopPropagation();
           toggle(setOpenExchanges, key);
         }}
-        title="The mail the personas sent each other around this reply"
+        title="Personas’ mail to each other"
       >
         <CornerDownRight size={12} />
         {exchangeLabel(exchange, author, name)}
@@ -608,7 +608,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
             {m.sys && currentSys && !sameSystem(m.sys, currentSys) && (
               <span
                 className="mail-item-sys"
-                title={`Made by an older version of the persona system (${formatSystemVersion(m.sys)}); now ${formatSystemVersion(currentSys)}`}
+                title={`Older persona system (${formatSystemVersion(m.sys)}); now ${formatSystemVersion(currentSys)}`}
               >
                 older system
               </span>
@@ -616,23 +616,23 @@ export const MailConversationView = forwardRef<MailViewHandle, {
             {m.stale && (
               <span
                 className="mail-item-stale"
-                title="This landed after you had already sent a newer mail — it answers an earlier one"
+                title="Not your latest mail"
               >
-                ↩ answers your earlier mail
+                ↩ earlier mail
               </span>
             )}
             {m.late && (
               <span
                 className="mail-item-stale"
-                title="The persona finished this after its run had been reported failed"
+                title="Finished after the run failed"
               >
-                late reply, after the failure
+                late reply
               </span>
             )}
             {m.statusReply && (
               <span
                 className="mail-item-stale"
-                title="Answered on the spot from the thread and the live work log; the work itself carries on undisturbed"
+                title="Answered from the work log"
               >
                 live status
               </span>
@@ -640,7 +640,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
             {m.statusQuery && (
               <span
                 className="mail-item-stale"
-                title="A progress question: answered on the spot, not passed to the personas at work"
+                title="Work not interrupted"
               >
                 answered on the spot
               </span>
@@ -651,7 +651,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
               </span>
             )}
             {m.external?.keyChanged && (
-              <span className="mail-ext-status key-changed" title="Sent with a different key than the one you have for them">
+              <span className="mail-ext-status key-changed" title="Sent with a new key">
                 <KeyRound size={11} /> new key
               </span>
             )}
@@ -664,7 +664,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
                 className="icon-action sm mail-item-btn mail-item-share"
                 onClick={() => onShare(m.id)}
                 title="Share as a link"
-                aria-label="Share this reply as a link"
+                aria-label="Share as a link"
               >
                 <Share2 size={13} />
               </button>
@@ -677,8 +677,8 @@ export const MailConversationView = forwardRef<MailViewHandle, {
                 onClick={() => forward(m)}
                 title={
                   ext
-                    ? 'Bring this into a conversation with your personas — they work there as they do with this person'
-                    : 'Forward — send this mail on to personas in a new conversation'
+                    ? 'Bring into a conversation with your personas'
+                    : 'Forward to personas in a new conversation'
                 }
                 aria-label="Forward this mail"
               >
@@ -690,7 +690,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
                 type="button"
                 className="icon-action sm mail-item-btn"
                 onClick={() => toggle(setFlipped, m.id)}
-                title="Fold this mail to one line"
+                title="Fold to one line"
                 aria-label="Fold this mail"
               >
                 <ChevronUp size={13} />
@@ -701,13 +701,13 @@ export const MailConversationView = forwardRef<MailViewHandle, {
           {m.external?.held && (
             <div className="mail-ext-held" role="note">
               <span>
-                <Lock size={12} /> Only you can see this. Your agents can’t read it until you let them.
+                <Lock size={12} /> Hidden from your agents.
               </span>
               <button
                 type="button"
                 className="push"
                 onClick={() => act(() => window.stem.releaseMail(conversation.id, m.id))}
-                title="Your personas may read this mail (and the earlier ones) — without drafting anything yet"
+                title="Lets your agents read this and any earlier held mail. No reply is drafted."
               >
                 <Eye size={13} /> Only let them read it
               </button>
@@ -723,7 +723,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
                     type="button"
                     className="push"
                     onClick={() => act(() => window.stem.interStemInvite(m.to[0]))}
-                    title="Stem emails them a short invite (it can’t include your mail: that stays encrypted here)"
+                    title="Your mail isn’t included"
                   >
                     <UserPlus size={13} /> Invite them
                   </button>
@@ -904,7 +904,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
                 {conversation.outside && (
                   <span
                     className="muted"
-                    title="Carries mail from another person: no web, no file changes or other actions here, and nothing is remembered as yours"
+                    title="No web or actions; nothing remembered as yours"
                   >
                     {' · '}
                     <AtSign size={11} /> with mail from {name(conversation.outside.address)}
@@ -919,9 +919,9 @@ export const MailConversationView = forwardRef<MailViewHandle, {
             )}
             {conversation.status === 'awaiting-user' && <span className="mail-status waiting">Waiting on you</span>}
             {conversation.status === 'failed' && (
-              <span className="mail-status failed">Failed — the latest mail says why; reply to try again</span>
+              <span className="mail-status failed">Failed. Reply to retry.</span>
             )}
-            {conversation.status === 'aborted' && <span className="mail-status">Stopped — reply to pick it back up</span>}
+            {conversation.status === 'aborted' && <span className="mail-status">Stopped. Reply to continue.</span>}
           </div>
         </div>
         {ext && counterpart?.verifiedByUser && (
@@ -932,8 +932,8 @@ export const MailConversationView = forwardRef<MailViewHandle, {
             onClick={() => act(() => window.stem.interStemSetContact(ext.address, { autoDraft: !counterpart.autoDraft }))}
             title={
               counterpart.autoDraft
-                ? 'On: when they write, your agents read it and a draft is ready for you. Nothing is sent without you.'
-                : 'Have a draft ready whenever they write: your agents read their mail at once. You still send every mail.'
+                ? 'On: your agents read their mail and draft replies. You send every mail.'
+                : 'Have your agents read their mail and draft replies. You send every mail.'
             }
           >
             <Sparkles size={12} /> Auto-draft
@@ -942,7 +942,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
       </header>
       {ext && counterpart?.state === 'request' && (
         <div className="mail-ext-banner" role="note">
-          <span>{ext.address} wrote to you for the first time.</span>
+          <span>{ext.address} wrote for the first time.</span>
           <button type="button" className="push default" onClick={() => act(() => window.stem.interStemContact('accept', ext.address))}>
             <UserCheck size={13} /> Accept
           </button>
@@ -954,8 +954,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
       {ext && counterpart?.keyChanged && (
         <div className="mail-ext-banner warn" role="alert">
           <span>
-            <KeyRound size={13} /> {ext.address}’s key changed — a new device, or someone else. Check with them another way
-            before you send anything.
+            <KeyRound size={13} /> {ext.address}’s key changed: a new device, or someone else. Confirm through another channel before sending.
           </span>
           <button type="button" className="push" onClick={() => act(() => window.stem.interStemContact('ackKey', ext.address))}>
             It’s them — use the new key
@@ -1027,7 +1026,7 @@ export const MailConversationView = forwardRef<MailViewHandle, {
             ))}
           </details>
         )}
-        {mails.length === 0 && pending.length === 0 && <p className="muted">This conversation has no mail yet.</p>}
+        {mails.length === 0 && pending.length === 0 && <p className="muted">No mail yet.</p>}
       </div>
     </div>
     </FormHostContext.Provider>
@@ -1120,7 +1119,7 @@ function ReplyBox({
             <span className="mail-reply-recipient">{recipient}</span>
           )}
           {parked ? (
-            <span>instead of answering its Allow or Deny.</span>
+            <span>instead of Allow or Deny.</span>
           ) : (
             !toField &&
             others.length > 0 && (
@@ -1135,8 +1134,7 @@ function ReplyBox({
       {expanded && working && !parked && (
         <p className="mail-reply-note">
           <Clock size={13} />
-          Still working. Ask how it’s going and {recipient} answers right away without stopping the work; anything
-          else waits until its current run ends.
+          Ask how it’s going and {recipient} answers right away; other mail waits.
         </p>
       )}
       <textarea
@@ -1147,7 +1145,7 @@ function ReplyBox({
           setDraft(e.target.value);
         }}
         aria-label={`Reply to ${recipient}`}
-        placeholder={parked ? `Or answer in words — ${recipient} gets this instead of Allow or Deny` : `Reply to ${recipient}`}
+        placeholder={parked ? `Or answer in words instead of Allow or Deny` : `Reply to ${recipient}`}
         rows={expanded ? 3 : 1}
         onPaste={(e) => void files.onPaste(e)}
         onKeyDown={(e) => {
@@ -1233,7 +1231,7 @@ function LiveCard({
           type="button"
           className="mail-chip danger"
           onClick={onStop}
-          title="Stop — drop queued deliveries and interrupt the running personas"
+          title="Stop personas and drop queued mail"
         >
           <Square size={10} /> Stop
         </button>
@@ -1408,7 +1406,7 @@ export const MailComposeView = forwardRef<MailViewHandle, {
             className={`mail-private-switch${writingOut ? ' on' : ''}`}
             aria-pressed={writingOut}
             onClick={() => setOutTo((v) => (v === null ? '' : null))}
-            title="Write to a person on their Stem, by their email address. End-to-end encrypted; only you send."
+            title="End-to-end encrypted; only you send."
           >
             <AtSign size={12} /> To a person
           </button>
@@ -1419,7 +1417,7 @@ export const MailComposeView = forwardRef<MailViewHandle, {
           className={`mail-private-switch${isPrivate ? ' on' : ''}`}
           aria-pressed={isPrivate}
           onClick={() => setIsPrivate((v) => !v)}
-          title="Private: nothing in this conversation is saved to memory or read from it, and the personas keep no notes of it. Fixed once sent."
+          title="No memory saved or recalled, no persona notes. Can’t change once sent."
         >
           <Lock size={12} /> Private
         </button>
@@ -1427,7 +1425,7 @@ export const MailComposeView = forwardRef<MailViewHandle, {
         <button
           className="icon-action sm"
           onClick={forward ? discard : onCancel}
-          title={forward ? 'Discard' : 'Close — the draft is kept'}
+          title={forward ? 'Discard' : 'Close; draft is kept'}
           aria-label={forward ? 'Discard' : 'Close and keep the draft'}
         >
           <X size={14} />
@@ -1435,13 +1433,12 @@ export const MailComposeView = forwardRef<MailViewHandle, {
       </header>
       {forward?.outside && (
         <p className="mail-private-note">
-          <AtSign size={12} /> Mail with {forward.outside}: your personas work here as they do with them. No web, no file
-          changes or other actions, and nothing in it is remembered as yours.
+          <AtSign size={12} /> Mail with {forward.outside}: no web or actions; nothing remembered as yours.
         </p>
       )}
       {isPrivate && (
         <p className="mail-private-note">
-          <Lock size={12} /> Private: nothing here is saved to memory or read from it. Fixed once sent.
+          <Lock size={12} /> Private: not saved to memory or recalled.
         </p>
       )}
       <div className="mail-compose-scroll">
@@ -1476,7 +1473,7 @@ export const MailComposeView = forwardRef<MailViewHandle, {
             <input
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder={writingOut ? 'Optional' : 'Optional — Stem names it after the first reply'}
+              placeholder={writingOut ? 'Optional' : 'Optional; Stem names it'}
             />
           </label>
           <textarea
@@ -1489,10 +1486,10 @@ export const MailComposeView = forwardRef<MailViewHandle, {
             aria-label="Mail"
             placeholder={
               forward
-                ? 'Add a note for the personas (optional) — the forwarded mail follows below.'
+                ? 'Add a note (optional). The forwarded mail follows.'
                 : writingOut
-                  ? 'Write your mail. Only you send it; it is end-to-end encrypted.'
-                  : 'Write the task. The personas work it unattended and the reply lands in your Inbox.'
+                  ? 'Write your mail. It is end-to-end encrypted.'
+                  : 'Write the task. The reply lands in your Inbox.'
             }
             autoFocus
             onPaste={(e) => void files.onPaste(e)}
@@ -1516,7 +1513,7 @@ export const MailComposeView = forwardRef<MailViewHandle, {
             <button
               type="button"
               className="composer-attach"
-              title={writingOut ? 'Attach — sealed with the mail, 17 MB in all' : 'Attach'}
+              title={writingOut ? 'Attach (encrypted, 17 MB total)' : 'Attach'}
               aria-label="Attach"
               onClick={() => void files.pickFiles()}
             >
@@ -1627,9 +1624,9 @@ function SendDraftBlock({ itemId, approval }: { itemId: string; approval: MailAp
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={Math.min(14, Math.max(4, text.split('\n').length + 1))}
-        aria-label="The draft — edit before sending"
+        aria-label="Draft text"
       />
-      <p className="muted">This is exactly what they will receive. Check it says nothing you would not tell them.</p>
+      <p className="muted">They receive exactly this text.</p>
       {error && <p className="error">{error}</p>}
       <div className="mcp-approval-actions">
         <button type="button" className="push" onClick={() => void answer('deny')} disabled={busy}>
@@ -1681,7 +1678,7 @@ function DraftRow({
   return (
     <div className="mail-draft-row">
       <Sparkles size={13} aria-hidden="true" />
-      <select value={personaId} onChange={(e) => setPersonaId(e.target.value)} aria-label="Persona to draft the reply">
+      <select value={personaId} onChange={(e) => setPersonaId(e.target.value)} aria-label="Drafting persona">
         {personas.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
@@ -1691,8 +1688,8 @@ function DraftRow({
       <input
         value={instructions}
         onChange={(e) => setInstructions(e.target.value)}
-        placeholder="What should the reply say? (optional)"
-        aria-label="Instructions for the draft"
+        placeholder="Instructions (optional)"
+        aria-label="Draft instructions"
         onKeyDown={(e) => {
           if (e.key === 'Enter' && personaId && !busy && !working) void draft();
         }}
@@ -1704,8 +1701,8 @@ function DraftRow({
         disabled={busy || working || !personaId}
         title={
           held
-            ? 'Lets your agents read their mail, then the persona drafts a reply with what it knows about you. You review and send it.'
-            : 'The persona uses what it knows about you; you review and send the draft'
+            ? 'Your agents read their mail and draft with what they know about you. You send it.'
+            : 'Drafts with what the persona knows about you; you review and send'
         }
       >
         {held ? 'Read it and draft a reply' : 'Draft a reply'}

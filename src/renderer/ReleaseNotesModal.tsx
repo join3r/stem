@@ -82,7 +82,7 @@ export function ReleaseNotesModal({
         {recommendation}
         <div className="mcp-approval-actions release-notes-actions">
           {showOnUpdate !== undefined && onToggleShowOnUpdate && (
-            <label className="set-check" title="Show these notes the first time you open a new version">
+            <label className="set-check">
               <input
                 type="checkbox"
                 checked={showOnUpdate}

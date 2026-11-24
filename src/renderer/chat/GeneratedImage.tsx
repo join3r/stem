@@ -87,7 +87,7 @@ export function PendingImageCard({ item, live }: { item: ActivityItem; live: boo
     return (
       <div className="gen-image-card gen-image-failed">
         <TriangleAlert size={16} />
-        <span>Stopped before the image was ready</span>
+        <span>Stopped before finishing</span>
       </div>
     );
   }
@@ -196,7 +196,7 @@ export function GeneratedImageCard({ image }: { image: GeneratedImageRef }) {
     return (
       <div className="gen-image-card gen-image-failed">
         <TriangleAlert size={16} />
-        <span>This image is no longer available</span>
+        <span>Image no longer available</span>
       </div>
     );
   }

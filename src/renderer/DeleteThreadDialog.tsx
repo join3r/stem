@@ -57,7 +57,7 @@ export function DeleteThreadDialog({
         </div>
         <p className="muted">
           {count > 1 ? `The ${count} selected chats ` : name ? `“${name}” ` : 'This thread '}
-          will be permanently removed. This can’t be undone.
+          will be deleted. This can’t be undone.
         </p>
         <div className="mcp-approval-actions">
           <button className="push" onClick={onCancel}>

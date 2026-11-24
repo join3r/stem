@@ -1,15 +1,15 @@
 # Browser control
 
-Stem can work in your own browser — the real one, signed in to your accounts — through
-the Stem extension: open pages, read them, click, type, fill in forms, upload files,
-download, and check a page's console and network requests. It works in background
-tabs, so the tab you are looking at never changes under you.
+With the Stem extension, Stem works in your own signed-in browser: it opens and reads
+pages, clicks, types, fills in forms, uploads and downloads files, and checks a page's
+console and network requests. It uses background tabs, so the tab you are looking at
+doesn't change.
 
-It runs on a Mac, in Arc, Chrome, Dia, Brave, Edge or Chromium; on Windows, in Chrome, Edge, Brave or
-Chromium; and on Linux, in Chrome, Brave, Chromium, Edge, Vivaldi, Opera, or any other Chromium
-browser, including AppImages such as Helium or Thorium. It works whether Stem's server runs on that computer or somewhere else. On Linux,
-Snap and Flatpak builds of a browser can't reach Stem; use the browser's own .deb, .rpm or AppImage.
-Run a new browser once before Set up, so Stem finds its settings folder.
+Supported browsers: on a Mac, Arc, Chrome, Dia, Brave, Edge or Chromium; on Windows, Chrome,
+Edge, Brave or Chromium; on Linux, any Chromium browser, including AppImages such as Helium or
+Thorium. Stem's server can run on that computer or elsewhere. On Linux, Snap and Flatpak
+browsers can't reach Stem; use the browser's .deb, .rpm or AppImage. Run a new browser once
+before Set up, so Stem finds its settings folder.
 
 ## Setting it up
 

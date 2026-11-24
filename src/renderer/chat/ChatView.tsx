@@ -626,8 +626,8 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   // with the output format — the format toggle already lives in the composer.
   const emptyHint =
     format === 'md'
-      ? 'Ask anything — Stem remembers what matters across chats. Replies come as clean Markdown.'
-      : 'Ask anything — Stem remembers what matters across chats, and replies can include live charts, quizzes, and forms.';
+      ? 'Ask anything. Stem remembers what matters across chats.'
+      : 'Ask anything. Stem remembers what matters across chats, and replies can include charts, quizzes and forms.';
   const starters = format === 'md' ? STARTERS.filter((s) => !s.mdxOnly) : STARTERS;
 
   // One message bubble. Extracted so the timeline can render both standalone messages
@@ -785,7 +785,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
               </ActionTip>
               {(m.role === 'assistant' || m.role === 'system') && (m.turnId || retryTarget) && (
                 <ActionTip
-                  tip={m.role === 'system' ? 'Retry — send the message again' : 'Retry — regenerate this reply'}
+                  tip={m.role === 'system' ? 'Send again' : 'Regenerate this reply'}
                 >
                   <button
                     type="button"
@@ -829,7 +829,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                 );
               })()}
               {onShare && m.role === 'assistant' && m.turnId && m.content.trim() && (
-                <ActionTip tip="Share this answer as a link">
+                <ActionTip tip="Share as a link">
                   <button
                     type="button"
                     className="message-action"
@@ -842,7 +842,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
               )}
               {m.role !== 'system' && m.turnId && (
                 <>
-                  <ActionTip tip="Fork into a new chat from here">
+                  <ActionTip tip="Fork into a new chat">
                     <button
                       type="button"
                       className="message-action"
@@ -855,7 +855,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                   <ActionTip
                     tip={
                       confirmDeleteId === m.id
-                        ? 'Click again to delete this turn and everything after it'
+                        ? 'Click again to delete this and everything after'
                         : 'Delete from here'
                     }
                   >
@@ -890,14 +890,14 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                   tip={
                     confirmDeleteId === m.id
                       ? 'Click again to remove'
-                      : 'Remove — this message was never sent'
+                      : 'Remove unsent message'
                   }
                 >
                   <button
                     type="button"
                     className={`message-action${confirmDeleteId === m.id ? ' danger' : ''}`}
                     aria-label={
-                      confirmDeleteId === m.id ? 'Click again to remove' : 'Remove — this message was never sent'
+                      confirmDeleteId === m.id ? 'Click again to remove' : 'Remove unsent message'
                     }
                     onClick={() => {
                       if (confirmDeleteId === m.id) {
@@ -951,7 +951,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
             </div>
             <EmptyTips format={format} />
             {draftFolderName && (
-              <p className="empty-folder">This chat will be saved in “{draftFolderName}”.</p>
+              <p className="empty-folder">Saved in “{draftFolderName}”.</p>
             )}
             {onToggleDraftPrivate && (
               <button
@@ -959,11 +959,11 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                 className={`empty-private${draftPrivate ? ' on' : ''}`}
                 aria-pressed={draftPrivate}
                 onClick={onToggleDraftPrivate}
-                title="A private chat is saved like any other, but Stem learns nothing from it: no memory is written from it, none is read into it, and the recall tools are off. It cannot be changed once the chat starts."
+                title="No memory written or recalled. Can’t change once started."
               >
                 <Lock size={12} />
                 {draftPrivate
-                  ? 'Private chat — nothing here is saved to memory or read from it'
+                  ? 'Private: not saved to memory or recalled'
                   : 'Make this chat private'}
               </button>
             )}

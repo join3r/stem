@@ -64,9 +64,8 @@ const SUBS = ['mcp', 'skills'] as const;
  * button that would fail in a way nobody could read.
  */
 const NO_OAUTH_ELSEWHERE =
-  'Signing in with OAuth is not available for a server pinned to one of your computers: the sign-in runs where your ' +
-  'Stem server runs, and it cannot reach an address on your home network. Use a static token instead — add an ' +
-  '“Authorization: Bearer …” header to the entry.';
+  'OAuth sign-in runs on your Stem server, which can’t reach your home network. ' +
+  'Add an “Authorization: Bearer …” header with a token instead.';
 
 // Combined panel: MCP servers and Skills live under the same icon as two sub-tabs.
 export function McpSkillsTab({ models }: { models: ModelSummary[] }) {
@@ -689,7 +688,7 @@ function McpTab() {
   function credentialLine(preview: McpHostSpecPreview): string | null {
     const keys = [...(preview.envKeys ?? []), ...(preview.headerKeys ?? [])];
     if (keys.length === 0) return null;
-    return `Carries ${keys.join(', ')} — Stem passes the values through without showing them here.`;
+    return `Carries ${keys.join(', ')}; the values stay hidden here.`;
   }
 
   /** The card's headline: a new spec, an edited one, or one that lost a secret. */
@@ -703,9 +702,8 @@ function McpTab() {
     const keys = p.lostSecrets ?? [];
     if (keys.length === 0) return null;
     return (
-      `Stem could not read the saved value of ${keys.join(', ')} on the computer holding the configuration — ` +
-      'it was lost, not changed (usually an import opened with a different passphrase). That is why this is being ' +
-      'asked again. Approving starts the server without it; set the value again in this row first if it needs one.'
+      `The saved value of ${keys.join(', ')} was lost (often after an import with a different passphrase). ` +
+      'Set it again before approving, or the server starts without it.'
     );
   }
 
@@ -718,7 +716,7 @@ function McpTab() {
     }
     if (status.status === 'starting') return 'Starting…';
     if (status.status === 'unapproved') return 'Waiting for your approval.';
-    return status.error ?? 'It stopped, and did not say why.';
+    return status.error ?? 'It stopped without saying why.';
   }
 
   async function approveHosted(pending: McpHostPendingServer) {
@@ -782,19 +780,17 @@ function McpTab() {
         {lostLine(p) && <p className="error">{lostLine(p)}</p>}
         {!lostLine(p) && p.changed && (
           <p className="muted">
-            Its command, arguments or credentials are not the ones you approved. Stem stopped it and will not
-            start it again until you say so.
+            Its command, arguments or credentials changed, so Stem stopped it until you approve again.
           </p>
         )}
         {/* What the click authorizes has to be readable here — after it there
             are no further questions. Why it is asked at all goes behind the ⓘ. */}
         <p className="muted">
-          Once approved, Stem uses its tools whenever the assistant asks — including on a scheduled run —
-          without asking again.{' '}
+          Once approved, the assistant can use its tools any time, scheduled runs included, without asking.{' '}
           {!p.changed && !lostLine(p) && (
             <InfoTip label="Why approve it here?">
-              Stem never starts a server on your own computer without being asked, even when the entry was
-              added elsewhere — from your phone, from another computer, or by the assistant.
+              Stem never starts a server on your computer without being asked, even if it was added from your
+              phone, another computer or by the assistant.
             </InfoTip>
           )}
         </p>
@@ -841,9 +837,8 @@ function McpTab() {
           ))}
         </select>
         <p className="ld-hint">
-          A server reaches the files, apps and network of the machine it runs on. Whoever is at that computer
-          approves it there before it starts; a move never carries an approval across. Phones are not offered:
-          they sleep.
+          It can reach that machine’s files, apps and network, and must be approved there before it starts,
+          again after each move.
         </p>
       </Field>
     );
@@ -931,7 +926,7 @@ function McpTab() {
                 <input
                   className="vfield"
                   aria-label="OAuth client ID"
-                  placeholder="Client ID (providers without auto-registration, e.g. Slack)"
+                  placeholder="Client ID (e.g. for Slack)"
                   value={d.oauthClientId}
                   onChange={(e) => setDraft(key, { ...d, oauthClientId: e.target.value })}
                 />
@@ -939,7 +934,7 @@ function McpTab() {
                   className="vfield"
                   type="password"
                   aria-label="OAuth client secret"
-                  placeholder="Client secret (confidential clients only)"
+                  placeholder="Client secret (if any)"
                   value={d.oauthClientSecret}
                   onChange={(e) => setDraft(key, { ...d, oauthClientSecret: e.target.value })}
                 />
@@ -952,7 +947,7 @@ function McpTab() {
                 />
                 {d.oauthClientId.trim() && (
                   <p className="ld-hint">
-                    Register this redirect URL in the provider app: <code>http://127.0.0.1:41759/callback</code>
+                    Add this redirect URL to the provider app: <code>http://127.0.0.1:41759/callback</code>
                   </p>
                 )}
               </>
@@ -975,7 +970,7 @@ function McpTab() {
                 id="mcp-args"
                 className="vfield mono"
                 aria-label="Arguments"
-                placeholder="Space-separated, e.g. -y @playwright/mcp"
+                placeholder="e.g. -y @playwright/mcp"
                 value={d.args}
                 onChange={(e) => setDraft(key, { ...d, args: e.target.value })}
               />
@@ -994,7 +989,7 @@ function McpTab() {
           </>
         )}
         {hasSecret && (
-          <p className="ld-hint">{MCP_SECRET_MASK} is a stored secret. Leave it to keep it, or type a new value.</p>
+          <p className="ld-hint">{MCP_SECRET_MASK} is a stored secret; leave it or type a new value.</p>
         )}
         {/* "Ask about this window" (Quick Chat): which apps' windows point at this server. */}
         <Field label="Works with apps" htmlFor="mcp-apps">
@@ -1008,8 +1003,7 @@ function McpTab() {
           />
         </Field>
         <p className="ld-hint">
-          When you ask about a window from one of these apps, Stem uses this server to read and act in it. Leave
-          empty to match apps by the server's name. App names or bundle ids, comma-separated.
+          Used when you ask about these apps’ windows. Names or bundle IDs; empty matches the server name.
         </p>
       </>
     );
@@ -1021,9 +1015,8 @@ function McpTab() {
     if (s.location?.orphaned) {
       return (
         <p className="ld-hint">
-          Runs nowhere: that computer is no longer paired. Nothing was deleted — pair that computer again, pick
-          another one under Runs on, or remove the server. Pairing again gives a computer a new identity, so if
-          you just re-paired it, it is the one offered first.
+          Not running: that computer is no longer paired. Nothing was deleted. Pair it again, pick another
+          under Runs on, or remove the server.
         </p>
       );
     }
@@ -1062,7 +1055,7 @@ function McpTab() {
             ? 'Not signed in.'
             : state === 'failed'
               ? stateTitle(s, state)
-              : 'Not started yet — it starts with the next chat that needs it.';
+              : 'Not started yet. It starts when a chat needs it.';
     return (
       <>
         <div className="ld-stat">
@@ -1240,8 +1233,7 @@ function McpTab() {
         <div className="mcp-approval">
           <span className="set-sub">Paste a server entry</span>
           <p className="muted">
-            The JSON a README gives for Claude Desktop, Cursor or VS Code. Every server in it opens as a draft;
-            nothing is saved until you press Add server.
+            The JSON a README gives for Claude Desktop, Cursor or VS Code. Saved when you press Add server.
           </p>
           <textarea
             className="ci-textarea mono"
@@ -1286,8 +1278,7 @@ function McpTab() {
       )}
       {servers.length === 0 && newRows.length === 0 ? (
         <p className="muted ld-empty">
-          No MCP servers yet. A server gives Stem tools from another service or program — its URL or command
-          comes from whoever provides it.
+          No MCP servers yet. A server gives Stem tools from another app or service.
         </p>
       ) : (
         groups.map((group) => {
@@ -1364,7 +1355,7 @@ function CatalogGuide({ entry, url }: { entry: McpCatalogEntry; url: string }) {
       {placeholder && <p>Replace {placeholder} in the URL with your own.</p>}
       {entry.setup ? (
         <p>
-          {entry.name} doesn’t let apps register themselves, so sign-in needs an OAuth app of your own first.{' '}
+          {entry.name} needs your own OAuth app before sign-in.{' '}
           {entry.setup.steps}{' '}
           <a href={entry.setup.url} target="_blank" rel="noreferrer">
             Create it here
@@ -1376,7 +1367,7 @@ function CatalogGuide({ entry, url }: { entry: McpCatalogEntry; url: string }) {
       ) : entry.auth === 'token' ? (
         <p>Paste your {entry.name} API key{entry.tokenEnv ? ` after ${entry.tokenEnv}` : ''} below, then Save.</p>
       ) : entry.auth === 'app' ? (
-        <p>It talks to the {entry.name} app: keep it open on the computer this server runs on.</p>
+        <p>Keep the {entry.name} app open on the computer this server runs on.</p>
       ) : null}
     </div>
   );

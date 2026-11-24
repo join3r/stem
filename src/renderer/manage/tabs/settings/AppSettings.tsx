@@ -116,8 +116,8 @@ function AppearanceSection() {
   };
   const options = [
     { value: 'system', label: 'System', title: 'Follow the OS appearance' },
-    { value: 'light', label: 'Light', title: 'The built-in light palette, whatever the OS says' },
-    { value: 'dark', label: 'Dark', title: 'The built-in dark palette, whatever the OS says' },
+    { value: 'light', label: 'Light', title: 'Always the built-in light palette' },
+    { value: 'dark', label: 'Dark', title: 'Always the built-in dark palette' },
     ...themes.map((t) => ({
       value: `custom:${t.id}`,
       label: t.problem ? `${t.name} — broken` : t.name,
@@ -127,7 +127,7 @@ function AppearanceSection() {
   // A choice whose file is gone still has to show as chosen, or the select goes
   // blank; it reads as what it is until the user picks something else.
   if (!options.some((o) => o.value === selected)) {
-    options.push({ value: selected, label: `${selected.replace(/^custom:/, '')} — missing`, title: 'This theme file is gone from the themes folder' });
+    options.push({ value: selected, label: `${selected.replace(/^custom:/, '')} — missing`, title: 'Theme file missing from the themes folder' });
   }
 
   return (
@@ -139,10 +139,9 @@ function AppearanceSection() {
             <>
               Theme{' '}
               <InfoTip label="About themes">
-                <strong>System</strong> follows the OS appearance. The other themes are small JSON
-                files of colors: some ship with Stem, and any you put in the themes folder are
-                listed too — open it below and copy <strong>_example.json</strong> to start one.
-                Changes to a file show up as soon as you save it.
+                <strong>System</strong> follows the OS. Other themes are small JSON color files, built in
+                or in your themes folder. Copy <strong>_example.json</strong> there to start one; saved
+                changes apply at once.
               </InfoTip>
             </>
           }
@@ -156,8 +155,8 @@ function AppearanceSection() {
               value={appearance}
               options={[
                 { value: 'system', label: 'Follow the OS', title: 'Switch with the OS appearance' },
-                { value: 'light', label: 'Always light', title: 'This theme’s light palette, whatever the OS says' },
-                { value: 'dark', label: 'Always dark', title: 'This theme’s dark palette, whatever the OS says' }
+                { value: 'light', label: 'Always light', title: 'Always this theme’s light palette' },
+                { value: 'dark', label: 'Always dark', title: 'Always this theme’s dark palette' }
               ]}
               onChange={(v) => selectAppearance(v as ThemeAppearance)}
             />
@@ -249,8 +248,8 @@ function DictationSection() {
               Language{' '}
               <InfoTip label="About dictation">
                 {mac
-                  ? 'The mic button in the composer turns speech into text with the Mac’s own on-device model; the audio never leaves this computer. A language’s model downloads the first time you use it.'
-                  : 'The mic button in the composer turns speech into text with Whisper, running on this computer; the audio never leaves it. The model downloads the first time you dictate.'}
+                  ? 'The composer’s mic turns speech into text with the Mac’s on-device model. Audio never leaves this computer. Each language downloads on first use.'
+                  : 'The composer’s mic turns speech into text with Whisper on this computer. Audio never leaves it. The model downloads the first time you dictate.'}
               </InfoTip>
             </>
           }
@@ -273,8 +272,8 @@ function DictationSection() {
             label="Speech model"
             hint={
               model === 'fast'
-                ? 'Fast: a 240 MB download, quick on any computer. Best in English.'
-                : 'Accurate: a 730 MB download, slower, much better in other languages.'
+                ? 'Fast: 240 MB download, quick anywhere. Best in English.'
+                : 'Accurate: 730 MB download, slower, much better outside English.'
             }
           >
             <RowSelect
@@ -321,9 +320,9 @@ function KeyboardSection() {
             <>
               Escape while streaming{' '}
               <InfoTip label="What Escape does while streaming">
-                While a reply is streaming, Escape can stop it and return your just-sent message to
-                the composer to edit — as if you never sent it. <strong>Single</strong> does both on
-                one press; <strong>Two-stage</strong> stops first and retracts on a second press.
+                While a reply streams, Escape can stop it and put your message back in the
+                composer. <strong>Single</strong> does both at once; <strong>Two-stage</strong> stops
+                first and pulls the message back on a second press.
               </InfoTip>
             </>
           }
@@ -365,12 +364,11 @@ function NotificationsSection() {
           label="Scheduled tasks"
           hint={
             <>
-              The chat always waits unread in your Inbox — this only sets how much it interrupts{' '}
+              Results wait in your Inbox; this sets how much they interrupt{' '}
               <InfoTip label="How scheduled tasks reach you">
-                A scheduled run only speaks up when it found what it was watching for.{' '}
-                <strong>Pop-up</strong> brings Stem to the front and shows the message in a dialog.{' '}
-                <strong>Nudge</strong> bounces the dock and leaves it at that. <strong>Inbox only</strong>{' '}
-                does nothing at all while you work.
+                A scheduled run speaks up only when it finds what it watches for.{' '}
+                <strong>Pop-up</strong> brings Stem forward with a dialog. <strong>Nudge</strong> only
+                bounces the dock. <strong>Inbox only</strong> never interrupts.
               </InfoTip>
             </>
           }
@@ -381,7 +379,7 @@ function NotificationsSection() {
             options={[
               { value: 'alert', label: 'Pop-up', title: 'Bring Stem to the front and show the message' },
               { value: 'nudge', label: 'Nudge', title: "Bounce the dock (flash the taskbar), but don't take focus" },
-              { value: 'inbox', label: 'Inbox only', title: "Don't interrupt — the chat just goes unread" }
+              { value: 'inbox', label: 'Inbox only', title: "Don't interrupt; it just shows as unread" }
             ]}
             onChange={(v) => select(v as TaskNotifyMode)}
           />
@@ -411,7 +409,7 @@ function updateLine(u: UpdateStatus): string {
       // Squirrel.Mac rejected the bundle): the page
       // is the way out, and the button beside this line opens it.
       if (u.available) return `Stem ${u.available} couldn't be installed automatically (${u.error}) — get it from the release page`;
-      return `The last check didn't get through — it'll try again later`;
+      return `The last check failed; it will retry later`;
     default:
       if (u.available) return `Stem ${u.available} is available`;
       return u.checkedAt ? "You're up to date" : 'Not checked yet';
@@ -493,8 +491,8 @@ function AboutSection() {
             label="Check for updates automatically"
             hint={
               update.mode === 'auto'
-                ? 'New releases download in the background and install on the next restart'
-                : "A few times a day; you'll be told here and pointed at the download"
+                ? 'New releases download in the background and install on restart'
+                : "A few times a day; new versions show here with a download link"
             }
           >
             <button
@@ -509,7 +507,7 @@ function AboutSection() {
 
         <ValueRow
           label="Show what's new after an update"
-          hint="Open the release notes once, the first time you run a new version"
+          hint="Release notes on a new version’s first launch"
         >
           <button
             className={`switch${showOnUpdate ? ' on' : ''}`}

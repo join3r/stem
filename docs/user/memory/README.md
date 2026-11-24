@@ -2,8 +2,8 @@
 
 ← [Stem guide](../../README.md)
 
-With **Memory** on, Stem learns stable, reusable details from ordinary
-conversations. You do not need to say “remember this.”
+With **Memory** on, Stem remembers useful details from your chats and uses them later.
+You don't need to say “remember this.”
 
 - “My App Source uses pnpm.” in a normal chat may become a **fact** automatically.
 - “What did we decide about the Invoices workflow?” can use **Recall**.
@@ -78,8 +78,10 @@ right away. No card is ever made from what someone on another Stem wrote to you.
 
 ## Models, and machines that cannot reach the internet
 
-Searching memory by meaning needs language models that run inside Stem — nothing
-you install, and nothing leaves your computer once they are there. The first time
+Searching memory by meaning needs language models that run inside Stem, on the
+computer or server Stem runs on. Nothing to install, and the search itself sends
+nothing to a model provider; the facts it picks then go to the chat model with your
+message. The first time
 memory search runs, Stem downloads them and keeps them in its own folder from then
 on: the EmbeddingGemma 2 embedder (about 315 MB), which finds candidate facts, the
 Qwen3 reranker (about 1.2 GB), which checks them against your message, and Stem

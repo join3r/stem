@@ -49,8 +49,8 @@ const LOCAL_EMBED_MODELS: { id: LocalEmbedModelId; label: string; detail: string
 ];
 
 const EMBED_MODES: { id: EmbeddingsMode; label: string; hint: string }[] = [
-  { id: 'local', label: 'Built-in', hint: 'Bundled multilingual model, runs on this Mac' },
-  { id: 'off', label: 'Off', hint: 'Rank facts by keywords/recency only' }
+  { id: 'local', label: 'Built-in', hint: 'Matches facts by meaning, in any language; runs inside Stem' },
+  { id: 'off', label: 'Off', hint: 'Facts are found by keywords only; a reranker, if on, still checks them' }
 ];
 
 // The curated local rerankers, mirrored from server/recall/rerank-catalog.ts.
@@ -77,8 +77,8 @@ function customOption(m: CustomEmbedModel | CustomRerankModel): { id: string; la
 
 // Built-in first, as under Embeddings: it is the default, and Off is the exception.
 const RERANK_MODES: { id: RerankerMode; label: string; hint: string }[] = [
-  { id: 'local', label: 'Built-in', hint: 'Bundled cross-encoder re-scores the top matches, runs on this Mac' },
-  { id: 'off', label: 'Off', hint: 'Rank facts by embedding similarity only' }
+  { id: 'local', label: 'Built-in', hint: 'A second model double-checks the top matches; runs inside Stem' },
+  { id: 'off', label: 'Off', hint: 'Only clear matches by meaning or strong keywords are sent; unpinned sensitive facts never' }
 ];
 
 /**
@@ -431,9 +431,9 @@ function RerankerFields({
           <strong>
             Reranker{' '}
             <InfoTip label="What the reranker does">
-              A second, precision pass: a cross-encoder re-scores the top embedding matches before
-              injection, which is what catches cross-language matches (a Slovak question finding an
-              English fact). While off or not ready, ranking uses embedding similarity alone.
+              A second model double-checks the top matches, catching matches across languages (a
+              Slovak question, an English fact). Off or not ready, only clear matches by meaning or strong
+              keywords are sent, and never an unpinned sensitive fact.
             </InfoTip>
           </strong>
           <em>{RERANK_MODES.find((m) => m.id === mode)?.hint}</em>
@@ -479,12 +479,12 @@ function RerankerFields({
           {gteSelected ? (
             <>
               <p className="muted">
-                Trained for Czech, Slovak, German, and English. In Stem benchmarks it picked fewer
-                wrong memories than Qwen3 and ran about 10× faster; the default for new installs.
+                Trained for Czech, Slovak, German and English. In Stem&rsquo;s tests it picked fewer
+                wrong memories than Qwen3 and ran about 10× faster.
               </p>
               {!factStatus ? <p className="muted">Checking GTE availability…</p>
-                : !factStatus.installed && !factStatus.downloadable ? <p className="retrieval-status-error">Stem GTE Memory is unavailable on the connected host. Update Stem to download this model.</p>
-                  : !gteEmbedding ? <p className="retrieval-status-error">Stem GTE Memory requires built-in EmbeddingGemma 2 or Qwen3 Embedding 0.6B. Choose one of those embedding models to use GTE.</p>
+                : !factStatus.installed && !factStatus.downloadable ? <p className="retrieval-status-error">Stem GTE Memory isn’t available on the connected host. Update Stem to get it.</p>
+                  : !gteEmbedding ? <p className="retrieval-status-error">Stem GTE Memory needs EmbeddingGemma 2 or Qwen3 Embedding 0.6B as the embedding model.</p>
                     : factStatus.status.state === 'idle' ? <p className="muted">Starting Stem GTE Memory…</p>
                       : <LocalStatusLine status={factStatus.status} />}
             </>
@@ -605,12 +605,10 @@ export function MemoryRecallSection({ focus }: { focus?: number }) {
       <div className="grp-head grp-head-row" ref={headRef} id="memory-retrieval-setup">
         Memory recall
         <InfoTip label="How facts are selected">
-          Stem always selects relevant active facts instead of sending the whole memory store.
-          Embeddings find candidate facts, and the reranker checks each one against your message.
-          Sensitive facts require a direct keyword match or a stronger semantic match, and expired
-          or unconfirmed assistant claims are excluded. While two facts conflict, one side may still
-          be sent — marked conflicting, so the model treats it as uncertain instead of forgetting both.
-          The memory model itself (what learns and tidies) is under Judgment work above.
+          Each message carries up to five pinned facts (sensitive ones too) plus facts that match it,
+          found by meaning and keywords and checked by the reranker; sensitive ones need a higher score.
+          Without a reranker, only clear matches go, never unpinned sensitive facts. Expired facts are
+          never sent; unconfirmed assistant claims only when pinned. Conflicts are marked uncertain.
         </InfoTip>
       </div>
       <SettingSection title="Finding relevant facts" summary={summary} open={open} onOpenChange={setOpen}>
@@ -620,8 +618,7 @@ export function MemoryRecallSection({ focus }: { focus?: number }) {
             <span className="set-sub">
               Facts per message{' '}
               <InfoTip label="About pinned facts and matching">
-                Up to five facts can be pinned for every message. All other memories need a
-                positive semantic or lexical match; there is no recency filler.
+                Up to five pinned facts go with every message; other facts only when they match it.
               </InfoTip>
             </span>
             <div className="seg-ctl">

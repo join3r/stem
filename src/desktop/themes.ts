@@ -70,7 +70,8 @@ function safeValue(token: ThemeToken, value: unknown): string | null {
 }
 
 /** The window-chrome colors the built-in palettes paint (--panel light / dark-ish). */
-const BUILTIN_BG = { light: '#efece5', dark: '#1b1916' } as const;
+/** The built-in --panel of each appearance (styles.css), so first paint matches the chrome. */
+const BUILTIN_BG = { light: '#efece5', dark: '#161411' } as const;
 
 /** The user's themes folder. */
 export function themesDir(): string {
@@ -203,6 +204,23 @@ export async function currentThemeState(): Promise<ThemeState> {
 }
 
 /**
+ * What macOS/Electron should treat as the app's appearance for a theme. Native
+ * materials (Quick Chat's and the HUD's vibrancy, the translucent sidebar) follow
+ * nativeTheme, not the renderer's CSS: without this a Dark theme on a light OS
+ * drew light text over a light frosted panel. Uses resolvePalette's rules, so the
+ * native side and the renderer always agree: a one-palette theme is that palette
+ * whatever appearance is saved, and a broken or missing theme follows the OS,
+ * exactly as the renderer falls back.
+ */
+export function nativeThemeSource(state: ThemeState): 'system' | 'light' | 'dark' {
+  if (state.selected === 'light' || state.selected === 'dark') return state.selected;
+  const custom = state.custom;
+  if (!custom || custom.problem || !resolvePalette(custom, false, state.appearance)) return 'system';
+  if (custom.light && custom.dark) return state.appearance;
+  return custom.dark ? 'dark' : 'light';
+}
+
+/**
  * The BrowserWindow backgroundColor this theme wants, so first paint doesn't
  * flash the wrong chrome. `systemDark` answers for `'system'` and for a theme
  * that carries both palettes (the caller reads nativeTheme at window-creation
@@ -296,7 +314,7 @@ export function watchThemes(onChange: () => void): () => void {
  * lister skips it — it is documentation, not a theme — and rewritten on every
  * reveal so it always matches the tokens this build understands.
  */
-const EXAMPLE = {
+export const THEME_EXAMPLE = {
   name: 'My theme (copy this file, e.g. to my-theme.json)',
   style: {
     'font-ui': "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif",
@@ -314,22 +332,24 @@ const EXAMPLE = {
     content: '#faf8f3',
     panel: '#efece5',
     ink: '#23211d',
-    muted: '#6d675d',
+    muted: '#575148',
     line: '#e0dccf',
     hair: 'rgba(35, 33, 29, 0.10)',
-    accent: '#9a6230',
+    accent: '#8d5828',
     'accent-ink': '#ffffff',
     surface: '#fffdf9',
     field: '#fffdf9',
-    sel: 'rgba(154, 98, 48, 0.16)',
+    sel: 'rgba(141, 88, 40, 0.16)',
     'inline-bg': '#efeae0',
     info: '#2b6cb0',
-    warn: '#b7791f',
-    success: '#3a7d4f',
-    danger: '#c53030',
+    warn: '#8a570b',
+    success: '#2e6a41',
+    'danger-ink': '#ffffff',
+    'warn-ink': '#ffffff',
+    danger: '#b42a2a',
     'code-bg': '#2b2723',
     'code-ink': '#f4efe7',
-    'drop-chat': '#9a6230',
+    'drop-chat': '#8d5828',
     'drop-files': '#2f8f7d'
   },
   dark: {
@@ -337,22 +357,24 @@ const EXAMPLE = {
     content: '#242119',
     panel: '#161411',
     ink: '#f0ece4',
-    muted: '#9b948a',
+    muted: '#b4ada2',
     line: '#3d382f',
     hair: 'rgba(240, 236, 228, 0.16)',
-    accent: '#c79257',
+    accent: '#d09c62',
     'accent-ink': '#22150a',
     surface: '#2e2a23',
     field: '#2e2a23',
-    sel: 'rgba(199, 146, 87, 0.22)',
+    sel: 'rgba(208, 156, 98, 0.22)',
     'inline-bg': '#2f2b25',
     info: '#2b6cb0',
-    warn: '#b7791f',
+    warn: '#d9a04a',
     success: '#5fae74',
-    danger: '#c53030',
+    'danger-ink': '#2a0e0d',
+    'warn-ink': '#241605',
+    danger: '#ef7470',
     'code-bg': '#161310',
     'code-ink': '#f4efe7',
-    'drop-chat': '#c79257',
+    'drop-chat': '#d09c62',
     'drop-files': '#4cc0a8'
   }
 };
@@ -361,7 +383,7 @@ const EXAMPLE = {
 export async function ensureThemesDir(): Promise<string> {
   const dir = themesDir();
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, '_example.json'), `${JSON.stringify(EXAMPLE, null, 2)}\n`, 'utf8').catch(
+  await writeFile(join(dir, '_example.json'), `${JSON.stringify(THEME_EXAMPLE, null, 2)}\n`, 'utf8').catch(
     () => undefined
   );
   return dir;

@@ -126,7 +126,7 @@ export interface SendingDraftRow {
 }
 
 /** Mail to people (other Stems, by email address) is still in beta; mail to personas is not. */
-export const PERSON_MAIL_BETA_TITLE = 'Beta: mail to people on other Stems works, but how it is set up and delivered is still changing.';
+export const PERSON_MAIL_BETA_TITLE = 'Beta: mail to people on other Stems works, but setup and delivery may still change.';
 
 const TABS: { id: ChatsTab; label: string }[] = [
   { id: 'inbox', label: 'Inbox' },
@@ -718,14 +718,14 @@ export function ChatList(props: ChatListProps) {
           </span>
         )}
         {!isEditing && props.scheduledThreadIds?.has(chat.threadId) && (
-          <span className="chat-sched-badge" title="Has a scheduled task" aria-label="Has a scheduled task">
+          <span className="chat-sched-badge" title="Scheduled task" aria-label="Scheduled task">
             <Clock size={11} />
           </span>
         )}
         {!isEditing && chat.private && (
           <span
             className="chat-sched-badge"
-            title="Private chat — nothing here is saved to memory or read from it"
+            title="Private: not saved to memory or recalled"
             aria-label="Private chat"
           >
             <Lock size={11} />
@@ -938,7 +938,7 @@ export function ChatList(props: ChatListProps) {
             <button
               className="inbox-return-main"
               onClick={() => props.onOpenSendingDraft?.(d.id)}
-              title={d.failed ? 'This message never reached Stem — open it to send it again' : 'Still sending this new chat — open it'}
+              title={d.failed ? 'Not sent. Open it to try again' : 'Still sending. Open it'}
             >
               {d.failed ? (
                 <CircleAlert size={13} className="inbox-return-icon" />
@@ -979,7 +979,7 @@ export function ChatList(props: ChatListProps) {
             {isEmpty && (
               <div className="group-row">
                 <span className="row-main">
-                  <em>No chats yet — start a conversation.</em>
+                  <em>No chats yet.</em>
                 </span>
               </div>
             )}

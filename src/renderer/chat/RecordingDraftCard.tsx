@@ -100,7 +100,7 @@ export function RecordingDraftCard({
   if (draft.status === 'discarded') {
     return (
       <div className="record-card closed">
-        <Trash2 size={13} /> <span className="muted">Discarded a recorded skill draft{draft.skill ? ` (${draft.skill.name})` : ''}.</span>
+        <Trash2 size={13} /> <span className="muted">Skill draft discarded{draft.skill ? ` (${draft.skill.name})` : ''}.</span>
       </div>
     );
   }
@@ -125,7 +125,7 @@ export function RecordingDraftCard({
 
       {draft.status === 'drafting' && (
         <p className="record-working">
-          <Loader2 size={13} className="spin" /> Writing the skill from your recording{examples === 1 ? '' : 's'}…
+          <Loader2 size={13} className="spin" /> Writing the skill…
         </p>
       )}
 
@@ -211,7 +211,7 @@ export function RecordingDraftCard({
             </>
           ) : draft.practice.turns === 0 ? (
             <p className="muted record-hint">
-              <Loader2 size={12} className="spin" /> Practice run going on — correct it in the chat as it goes.
+              <Loader2 size={12} className="spin" /> Practicing. Correct it in the chat.
             </p>
           ) : null}
           {(draft.practice.turns > 0 || draft.practice.takeover) && (
@@ -263,7 +263,7 @@ export function RecordingDraftCard({
             <button
               className="push"
               disabled={busy}
-              title="Let Stem try the task — the message names the steps it stops before; edit it first"
+              title="Let Stem try it; edit the message first"
               onClick={() => {
                 const { text, caret } = practiceMessage(draft.skill!.name, draft.finalSteps);
                 startPractice(draft.threadId, draft.id, draft.skill!.name, text, caret);
@@ -288,7 +288,7 @@ export function RecordingDraftCard({
           </button>
           {!canRun && (
             <span className="muted record-hint">
-              <Circle size={10} /> This chat can’t use the browser or this Mac yet — allow them in Settings → Features.
+              <Circle size={10} /> Allow browser and Mac control in Settings → Features.
             </span>
           )}
         </div>

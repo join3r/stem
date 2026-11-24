@@ -48,19 +48,19 @@ const TIDY_PRESETS: { label: string; value: number; hint: string }[] = [
 function tierLabel(t: FactTier): string {
   switch (t) {
     case 'reranked':
-      return 'rerank-gated';
+      return 'double-checked match';
     case 'hybrid':
-      return 'semantic + lexical';
+      return 'meaning + keywords';
     case 'pinned-only':
       return 'pinned only';
     case 'none':
       return 'no match';
     case 'all':
-      return 'all (under threshold)';
+      return 'all facts (few enough to send)';
     case 'embedding':
-      return 'embedding + rerank';
+      return 'meaning, double-checked';
     case 'lexical':
-      return 'lexical (BM25)';
+      return 'keywords';
     case 'recency':
       return 'recency';
   }
@@ -422,9 +422,10 @@ export function FactsTab({
                   {f.category && <span className="chip">{f.category}</span>}
                   {f.sensitivity === 'sensitive' && (
                     <HoverTip
+                      focusable
                       className="chip sensitive"
                       ariaLabel="Sensitive"
-                      tip="Sensitive — recalled only on a direct keyword match or a much stronger semantic match."
+                      tip="Sensitive. Pinned, it goes with every message that uses memory; otherwise only with a close match, and never when Stem has no reranker to check it."
                     >
                       <Lock size={10} />
                     </HoverTip>
@@ -433,6 +434,7 @@ export function FactsTab({
                   {f.pinned && <span className="chip"><Pin size={10} /> pinned</span>}
                   {(f.imageCount ?? 0) > 0 && (
                     <HoverTip
+                      focusable
                       className="chip"
                       ariaLabel={`${f.imageCount} image${f.imageCount === 1 ? '' : 's'} saved with this note`}
                       tip="Saved with an image — click the fact to see it."
@@ -442,9 +444,10 @@ export function FactsTab({
                   )}
                   {(f.timesInjected ?? 0) > 0 && (
                     <HoverTip
+                      focusable
                       className="chip"
                       ariaLabel={`Injected ${f.timesInjected} times, used ${f.timesUsed ?? 0} times`}
-                      tip={`Injected ${f.timesInjected}× — sent along with a message. Used ${f.timesUsed ?? 0}× — the reply visibly drew on it.`}
+                      tip={`Sent with a message ${f.timesInjected}×; the reply drew on it ${f.timesUsed ?? 0}×.`}
                     >
                       <Send size={10} /> {f.timesInjected}× · <Check size={10} /> {f.timesUsed ?? 0}×
                     </HoverTip>
@@ -543,9 +546,13 @@ export function FactsTab({
               </span>
             )}
             <span className="muted">
-              {health.embed
-                ? 'Until this is fixed, memories are picked by keywords and recency alone — matches by meaning are missed.'
-                : 'Until this is fixed, memories rank by embedding similarity alone — cross-language matches are missed.'}
+              {/* Say what still runs: each sentence matches a branch of
+                  selectRelevantFacts (src/server/recall/inject.ts). */}
+              {health.embed && health.rerank
+                ? 'Until then, only strong keyword matches are sent, never an unpinned sensitive fact. Pinned facts still go with every message.'
+                : health.embed
+                  ? 'Until then, facts are found by keywords only, so matches by meaning are missed. Pinned facts still go with every message.'
+                  : 'Until then, matches aren’t double-checked: only clear matches by meaning or strong keywords are sent, never an unpinned sensitive fact. Pinned facts still go.'}
             </span>
           </div>
           <button className="link-btn" onClick={onReviewRecall}>
@@ -580,9 +587,8 @@ export function FactsTab({
           <div className="grp-head grp-head-row">
             Needs your answer · {conflicts.length}
             <InfoTip label="About conflicts">
-              Two facts that cannot both be true, which the background check could not settle on
-              its own. Until you pick, either side may still be sent — marked as conflicting, so the
-              model treats it as uncertain.
+              Two facts that can&rsquo;t both be true, which Stem couldn&rsquo;t settle itself. Until you
+              pick, either may still be sent, marked as uncertain.
             </InfoTip>
           </div>
           <div className="formgroup memory-conflicts">
@@ -675,9 +681,10 @@ export function FactsTab({
                   <>
                     {' '}
                     <HoverTip
+                      focusable
                       className="chip sensitive"
                       ariaLabel="Sensitive"
-                      tip="Built from a sensitive fact — needs a much stronger match to be recalled."
+                      tip="Built from a sensitive fact, so it needs a much closer match to be sent."
                     >
                       <Lock size={10} />
                     </HoverTip>
@@ -741,8 +748,7 @@ export function FactsTab({
                 ) : (
                   <>
                     <p className="muted">
-                      Conflicts between non-protected memories, settled in the background: one side
-                      replaced, both kept, or both rewritten into clearer facts.
+                      Conflicts Stem settled on its own.
                     </p>
                     <div className="formgroup memory-conflicts">
                       {autoResolved.map((c) => (
@@ -784,7 +790,7 @@ export function FactsTab({
               <span className="row-main">
                 <strong>Tidy-up</strong>
                 <em>
-                  Runs by itself as Stem learns: merges duplicates and retires stale facts.
+                  Merges duplicates and retires stale facts as Stem learns.
                   {lastTidy && !consolidating && ` Last pass ${ago(lastTidy.startedAt)}${lastTidy.detail ? `: ${plainLine(lastTidy.detail)}` : ''}.`}
                 </em>
                 {consolidateMsg && <em>{consolidateMsg}</em>}
@@ -820,10 +826,9 @@ export function FactsTab({
                 <span className="row-main">
                   <strong>Add sources to older memory</strong>
                   <em>
-                    {rebuild.totalMessages} stored messages were learned before Stem kept sources.
-                    Re-reading them attaches evidence, sensitivity, validity and conflicts, using the
-                    memory model (a remote one sends transcript parts to its provider). Existing
-                    memories stay usable meanwhile.
+                    {rebuild.totalMessages} messages were learned before Stem kept sources. Re-reading
+                    them with the memory model adds sources, sensitivity and conflicts; a cloud model
+                    sends parts of those chats to its provider.
                   </em>
                   {rebuild.state !== 'available' && (
                     <em>
@@ -862,7 +867,7 @@ export function FactsTab({
             <div className="group-row">
               <span className="row-main">
                 <strong>Models</strong>
-                <em>What learns, tidies and picks relevant facts is set in Settings → Models.</em>
+                <em>Memory and recall models are set in Settings → Models.</em>
               </span>
               <button className="link-btn" onClick={onReviewRecall}>
                 Open <ArrowUpRight size={12} />

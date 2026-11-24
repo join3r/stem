@@ -101,10 +101,10 @@ const LEARN_LABELS: Record<LearnMode, string> = {
 
 /** What each mode does, shown under the select so the choice reads without a hover. */
 const LEARN_HINTS: Record<LearnMode, string> = {
-  off: 'Stem never learns facts from this folder. Search and recall still work.',
-  use: 'Learns only from excerpts that come up in your chats. No extra model calls.',
-  new: 'Also reads files added or edited from now on, in the background. Existing files are left alone.',
-  all: 'Reads every file already in the folder once (Save shows the cost first), then keeps up with new and edited files.'
+  off: 'Learns nothing; search still works.',
+  use: 'Learns from parts that come up in chats; no extra model calls.',
+  new: 'Also reads new and edited files in the background, not existing ones.',
+  all: 'Reads every file once (Save shows the cost first), then new and edited ones.'
 };
 
 /**
@@ -115,7 +115,7 @@ const LEARN_HINTS: Record<LearnMode, string> = {
  */
 const CLAUDE_LEARN_MODES: LearnMode[] = ['off', 'use'];
 const CLAUDE_USE_HINT =
-  'Reads Claude Code’s memory notes as they are added or changed, about one model call per 20 notes. Sessions teach Stem only when they come up in your chats.';
+  'Reads new and changed Claude Code memory notes (about one model call per 20). Sessions count when they come up in chats.';
 
 /** Average prompt chars one learning call consumes (MAX_TRANSCRIPT_CHARS-ish). */
 const LEARN_CHARS_PER_CALL = 14_000;
@@ -140,8 +140,8 @@ function IndexStatusLine({ status }: { status: FolderIndexStatus }) {
           {' · '}
           {status.skippedCount.toLocaleString()} skipped
           <InfoTip label="Which files were skipped">
-            Text files (.md, .txt), PDFs with a text layer, and Word documents (.doc, .docx) are
-            indexed; scanned image-only PDFs are skipped (no OCR). Skipped here:{' '}
+            Only text, Word and PDF files with real text get indexed. Scanned PDFs are skipped.
+            Skipped here:{' '}
             {skipped.map(([ext, n]) => `${ext} ×${n}`).join(', ')}.
           </InfoTip>
         </>
@@ -178,8 +178,7 @@ function MirrorSkippedNote({ folderId, count }: { folderId: string; count: numbe
       {' · '}
       {count.toLocaleString()} not mirrored
       <InfoTip label="Which files were not mirrored">
-        The sync copies regular, readable files up to the size limit; symbolic links and anything
-        unreadable stay on their computer.
+        Too-large files, links and unreadable files stay on their computer.
         {skipped.length > 0 && (
           <>
             {' '}Not mirrored:{' '}
@@ -584,13 +583,13 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
                   id="cfolder-note"
                   className="ci-textarea"
                   aria-label="What the folder holds"
-                  placeholder="Tell Stem what this folder holds"
+                  placeholder="What this folder holds"
                   rows={2}
                   value={d.note}
                   onChange={(e) => setDraft({ ...d, note: e.target.value })}
                 />
               </Field>
-              <p className="ld-hint">Stem is told this, so it knows when the folder is worth a look.</p>
+              <p className="ld-hint">Helps Stem know when to look in this folder.</p>
               <Field label="Kind" htmlFor="cfolder-kind">
                 <select
                   id="cfolder-kind"
@@ -609,8 +608,8 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
               </Field>
               <p className="ld-hint">
                 {d.kind === 'claude'
-                  ? 'Stem keeps this folder up to date from Claude Code on the computer it came from.'
-                  : 'Sets the folder’s icon. It changes nothing else.'}
+                  ? 'Kept up to date from Claude Code on its computer.'
+                  : 'Only sets the icon.'}
               </p>
               {f.origin && (
                 <div className="ld-stat">
@@ -632,8 +631,8 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
                 title="Writable"
                 hint={
                   f.origin
-                    ? `Stem may modify this folder by running commands on ${f.deviceLabel ?? 'its computer'}. The server’s mirror is never written.`
-                    : 'Stem may create, edit and delete files here. Off = read-only, enforced by Stem.'
+                    ? `Stem may change files by running commands on ${f.deviceLabel ?? 'its computer'}. The server’s copy is never written.`
+                    : 'Stem may create, edit and delete files here. Off means read-only.'
                 }
                 on={d.writable}
                 tone="warn"
@@ -641,7 +640,7 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
               />
               <ToggleRow
                 title="Remember what it reads"
-                hint="What Stem reads here can come back in later chats. Off keeps the folder private."
+                hint="Off: Stem still reads and searches it, but saves nothing from it to memory."
                 on={d.memorize}
                 onChange={(on) => setDraft({ ...d, memorize: on })}
               />
@@ -655,14 +654,12 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
                     <>
                       Search index{' '}
                       <InfoTip label="What indexing does">
-                        A private local search index (keyword + semantic) over this folder’s .md, .txt, .pdf and
-                        Word files, so relevant notes surface in conversations and the assistant can search them.
-                        The folder itself is never modified, and turning this off deletes the index. Folders kept
-                        in sync by an external tool re-index automatically as files change.
+                        Stem indexes the text, PDF and Word files here by word and by meaning, and keeps
+                        it current. Your files aren’t changed. Turning this off deletes the index.
                       </InfoTip>
                     </>
                   }
-                  hint="Lets Stem search the folder and bring up relevant notes on its own."
+                  hint="Lets Stem search the folder and bring up relevant notes."
                   on={d.index}
                   onChange={(on) => setDraft({ ...d, index: on })}
                 />
@@ -670,8 +667,8 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
               {f.index && d.index && status && <IndexStatusLine status={status} />}
               {dropsIndex && (
                 <p className="persona-warn" role="status">
-                  Saving deletes its search index ({docs.toLocaleString()} files). Turning it back on later
-                  re-scans and re-embeds everything
+                  Saving deletes its search index ({docs.toLocaleString()} files). Turning it back on
+                  rebuilds it from scratch
                   {(f.learnMode === 'new' || f.learnMode === 'all') && ', and sends every file through the learning model again'}
                   .
                 </p>
@@ -682,9 +679,9 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
                     <>
                       Learn facts{' '}
                       <InfoTip label="How fact learning works">
-                        Whether Stem distills durable facts (amounts, dates, clients, plans) from this folder into
-                        its memory. Learned facts appear in the Memory tab attributed to this folder and are kept
-                        even if a file is later deleted.
+                        Stem saves lasting facts (amounts, dates, clients, plans) from this folder to its
+                        memory. They show in the Memory tab under this folder and stay even if the file
+                        is deleted.
                       </InfoTip>
                     </>
                   }
@@ -824,8 +821,8 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
         <div className="mcp-approval">
           <span className="set-sub">Also forget what Stem learned from “{forgetOffer.label}”?</span>
           <p className="muted">
-            {forgetOffer.facts.toLocaleString()} fact{forgetOffer.facts === 1 ? '' : 's'} came from it. Keeping them is
-            the default; pinned facts are always kept.
+            {forgetOffer.facts.toLocaleString()} fact{forgetOffer.facts === 1 ? '' : 's'} came from it. Pinned facts are
+            always kept.
           </p>
           <div className="push-row">
             <button type="button" className="link-btn" onClick={() => setForgetOffer(null)}>
@@ -846,8 +843,8 @@ function ConnectedFoldersTab({ models }: { models: ModelSummary[] }) {
       )}
       {folders.length === 0 ? (
         <p className="muted ld-empty">
-          Connect a folder — an Obsidian vault, a project folder — and Stem can read its files in place (never
-          copied). Read-only by default; turn off Memorize to keep a private folder's contents out of Stem's memory.
+          Connect a folder, like an Obsidian vault, and Stem reads it in place. Read-only unless you make it
+          writable.
         </p>
       ) : (
         groups.map((group) => {

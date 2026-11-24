@@ -42,11 +42,11 @@ function useCountdown(expiresAt: number | undefined): string | null {
 
 function verdictLine(verdict: 'unsafe' | 'unsure' | 'failed' | null | undefined): string {
   return verdict === 'unsafe'
-    ? 'The safety check flagged this command as potentially unsafe'
+    ? 'The safety check flagged this command as possibly unsafe'
     : verdict === 'failed'
       ? 'The automatic safety check could not run'
       : verdict === 'unsure'
-        ? 'The safety check could not tell whether this command is safe'
+        ? 'The safety check couldn’t tell if this command is safe'
         : 'Manual approval is on — commands only run when you allow them';
 }
 
@@ -113,16 +113,15 @@ function ExecBody({ request, busy, error, countdown, decide }: BodyProps<ExecApp
         {request.deviceLabel ? (
           <>
             {' '}
-            — on <strong>{request.deviceLabel}</strong>, not on the machine Stem runs on. “Always allow”
-            trusts these prefixes on that computer only.
+            on <strong>{request.deviceLabel}</strong>, not where Stem runs. “Always allow” applies to that
+            computer only.
           </>
         ) : null}
       </p>
 
       {countdown && (
         <p className="muted">
-          Expires in <strong>{countdown}</strong> — after that it is not run, and the assistant is told
-          nobody answered.
+          Expires in <strong>{countdown}</strong>. Then it won’t run, and the assistant is told nobody answered.
         </p>
       )}
 
@@ -203,14 +202,14 @@ function HarnessBody({ request, busy, error, countdown, decide }: BodyProps<Harn
 
       {scope && (
         <p className="muted harness-approval-scope">
-          “Always allow” means the agent stops asking for <code>{scope}</code> in this project — its own
-          rule, not Stem’s allowlist.
+          “Always allow” stops the agent asking for <code>{scope}</code> in this project. This is the agent’s
+          own rule, not Stem’s.
         </p>
       )}
 
       {countdown && (
         <p className="muted">
-          Expires in <strong>{countdown}</strong> — after that the agent is told nobody answered.
+          Expires in <strong>{countdown}</strong>. Then the agent is told nobody answered.
         </p>
       )}
 
@@ -367,8 +366,8 @@ export function MissedApprovalDialog() {
           <strong>That answer came too late</strong>
         </div>
         <p className="muted">
-          Nobody answered in time, so this was not run and the assistant was told so — it was not
-          recorded as a refusal. Ask it to try again if you still want it.
+          Nobody answered in time, so it didn’t run (not counted as a refusal). Ask the assistant to retry
+          if you still want it.
         </p>
         <pre className="exec-approval-command">{missed}</pre>
         <div className="mcp-approval-actions">

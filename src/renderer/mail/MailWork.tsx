@@ -57,7 +57,7 @@ function Run({ run, index, now }: { run: MailWorkRun; index: number; now: number
     {run.error && <p className="mail-work-error">{run.error}</p>}
     {run.activities.length ? <ol className="mail-work-activities">
       {run.activities.map((activity) => <Activity key={activity.id} activity={activity} now={now} />)}
-    </ol> : <p className="mail-work-note">{run.status === 'running' ? 'Waiting for the first recorded activity…' : 'No activity details were saved for this run.'}</p>}
+    </ol> : <p className="mail-work-note">{run.status === 'running' ? 'Waiting for the first activity…' : 'No activity saved for this run.'}</p>}
   </section>;
 }
 

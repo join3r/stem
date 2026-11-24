@@ -96,8 +96,8 @@ export function UserSummaryCard({ disabled }: { disabled: boolean }) {
   const status = !profile.enabled
     ? 'Off — chats get only the facts that match each message.'
     : profile.text
-      ? 'From your facts and how you write. Sent with every chat that can see your memory; rewritten as Stem learns more about you. "Current situation" may name a hospital stay or a trip, and is left out of mail with other people.'
-      : 'Not written yet — Stem writes it once it has learned a little about you from your chats.';
+      ? 'Built from your facts and how you write, and sent with every chat that can see your memory. Updates as Stem learns. "Current situation" (a hospital stay, a trip) is left out of mail with other people.'
+      : 'Not written yet. Stem writes it once it has learned a little about you.';
 
   return (
     <div className="group deep-check-card user-summary-card">
