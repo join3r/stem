@@ -111,13 +111,13 @@ describe('clearStaleShipItState', () => {
 
   it('deletes a leftover resume record when ShipIt is idle', async () => {
     const { run, calls } = fakeRun({ hasState: true });
-    expect(await clearStaleShipItState(run)).toBe('cleared');
+    expect(await clearStaleShipItState(run, 'com.join3r.stem.ShipIt', '/Applications/Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt')).toBe('cleared');
     expect(calls.at(-1)).toEqual(['/usr/bin/defaults', ['-currentHost', 'delete', 'com.join3r.stem.ShipIt']]);
   });
 
   it('does nothing when there is no record', async () => {
     const { run, calls } = fakeRun({ hasState: false });
-    expect(await clearStaleShipItState(run)).toBe('clean');
+    expect(await clearStaleShipItState(run, 'com.join3r.stem.ShipIt', '/Applications/Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt')).toBe('clean');
     expect(calls.some(([, args]) => args.includes('delete'))).toBe(false);
   });
 
@@ -126,7 +126,7 @@ describe('clearStaleShipItState', () => {
       hasState: true,
       ps: '/Applications/Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt com.join3r.stem.ShipIt /x\n'
     });
-    expect(await clearStaleShipItState(run)).toBe('busy');
+    expect(await clearStaleShipItState(run, 'com.join3r.stem.ShipIt', '/Applications/Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt')).toBe('busy');
     expect(calls).toHaveLength(1);
   });
 
@@ -135,6 +135,6 @@ describe('clearStaleShipItState', () => {
       hasState: true,
       ps: '/Applications/Slack.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt com.tinyspeck.slackmacgap.ShipIt\n'
     });
-    expect(await clearStaleShipItState(run)).toBe('cleared');
+    expect(await clearStaleShipItState(run, 'com.join3r.stem.ShipIt', '/Applications/Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt')).toBe('cleared');
   });
 });

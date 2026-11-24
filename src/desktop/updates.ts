@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { app } from 'electron';
 import { host } from '../server/host';
@@ -149,12 +150,18 @@ export function electronUpdaterInstance(mod: typeof import('electron-updater')):
 }
 
 /**
- * Squirrel.Mac's per-host defaults domain: the app's bundle id (`appId` in
- * electron-builder.yml) plus `.ShipIt`, kept in ~/Library/Preferences/ByHost.
+ * Squirrel.Mac's job label and per-host defaults domain: the running app's
+ * bundle id plus `.ShipIt` (its prefs live in ~/Library/Preferences/ByHost).
  */
-const SHIPIT_DEFAULTS_DOMAIN = 'com.join3r.stem.ShipIt';
-/** The ShipIt binary inside an installed Stem.app, as `ps` prints it. */
-const STEM_SHIPIT_PATH = 'Stem.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt';
+function shipItLabel(): string {
+  // Electron's bundle id is not exposed; the packaged one is electron-builder's `appId`.
+  const id = process.env.__CFBundleIdentifier || 'com.join3r.stem';
+  return `${id}.ShipIt`;
+}
+/** This app's own ShipIt binary, as `ps` prints it. */
+function shipItPath(): string {
+  return join(process.execPath, '..', '..', 'Frameworks/Squirrel.framework/Resources/ShipIt');
+}
 
 /** Where ShipIt records the old app it moved aside; present only mid-install or after a failed one. */
 const OWNED_BUNDLE_KEY = 'SQRLInstallerOwnedBundle';
@@ -177,15 +184,19 @@ export type RunCommand = (cmd: string, args: string[]) => Promise<{ stdout: stri
  * Stem running from /Applications means no swap is half done, so the record
  * is stale unless ShipIt itself is still working, and then it is left alone.
  */
-export async function clearStaleShipItState(run: RunCommand): Promise<'cleared' | 'clean' | 'busy'> {
+export async function clearStaleShipItState(
+  run: RunCommand,
+  label = shipItLabel(),
+  shipIt = shipItPath()
+): Promise<'cleared' | 'clean' | 'busy'> {
   const { stdout: processes } = await run('/bin/ps', ['-axo', 'command=']);
-  if (processes.split('\n').some((line) => line.includes(STEM_SHIPIT_PATH))) return 'busy';
-  const has = await run('/usr/bin/defaults', ['-currentHost', 'read', SHIPIT_DEFAULTS_DOMAIN, OWNED_BUNDLE_KEY]).then(
+  if (processes.split('\n').some((line) => line.includes(shipIt))) return 'busy';
+  const has = await run('/usr/bin/defaults', ['-currentHost', 'read', label, OWNED_BUNDLE_KEY]).then(
     () => true,
     () => false // `defaults read` exits 1 when the key does not exist
   );
   if (!has) return 'clean';
-  await run('/usr/bin/defaults', ['-currentHost', 'delete', SHIPIT_DEFAULTS_DOMAIN]);
+  await run('/usr/bin/defaults', ['-currentHost', 'delete', label]);
   return 'cleared';
 }
 
