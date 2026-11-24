@@ -2896,7 +2896,7 @@ function registerTaskTools(pi) {
     name: 'list_tasks',
     label: 'List scheduled tasks',
     description:
-      'List the user\'s scheduled tasks with their ids, schedules and full prompts. In a chat with the user this covers every task, wherever it was scheduled from (those from this conversation are marked); in an unattended run, only the tasks scheduled from this thread.',
+      'List the user\'s scheduled tasks with their ids, schedules and full prompts. In a chat with the user, or mail the user sent, this covers every task, wherever it was scheduled from (those from this conversation are marked); in an unattended run, only the tasks scheduled from this thread.',
     parameters: { type: 'object', properties: {} },
     async execute(_id, _params, _signal, _onUpdate, ctx) {
       const res = await taskBridge(ctx, { op: 'list' });

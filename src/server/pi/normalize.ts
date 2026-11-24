@@ -172,6 +172,12 @@ export interface TurnContext {
   /** Inter-Stem external context: only read-only tools and drafting (see EXTERNAL_TOOLS). */
   external?: boolean;
   /**
+   * A mail delivery the user's own mail started (not another persona's, not a
+   * person's from outside). The user typed the request, as in a chat, so the
+   * task tools reach tasks scheduled elsewhere.
+   */
+  mailFromUser?: boolean;
+  /**
    * The mail delivery's conversation + participant set, for the mail bridge:
    * send_mail's recipients are validated against `participants`, and the
    * conversation id comes from HERE, never from the tool payload — the same

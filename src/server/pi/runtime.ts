@@ -1363,6 +1363,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       // can mail the user about it).
       turn.isScheduled = !!input.scheduled || !!input.mail;
       turn.isMail = !!input.mail;
+      if (input.mail?.from === 'user' && !input.mail.external) turn.mailFromUser = true;
       turn.origin = input.mail ? { kind: 'mail' } : input.scheduled
         ? { kind: 'background' }
         : { kind: 'interactive', ...(input.originDeviceId ? { deviceId: input.originDeviceId } : {}) };
@@ -4036,10 +4037,12 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       worker.proc?.send({ type: 'extension_ui_response', id, value: JSON.stringify(value) });
     const turn = worker.currentTurn;
     const threadId = turn?.threadId;
-    // Only a chat the user is typing in reaches tasks scheduled elsewhere. A
-    // scheduled run or mail delivery reads content nobody vetted (mail, web
-    // pages), so it keeps to the tasks of its own thread.
-    const anyThread = !!turn && !turn.isScheduled && !turn.external;
+    // Only the user's own words reach tasks scheduled elsewhere: a chat they
+    // type in, or a mail delivery their mail started ("stop that check" sent
+    // in reply to a task's mail). A scheduled run, or a delivery another
+    // persona's mail started, acts on content nobody vetted (web pages, other
+    // personas' mail), so it keeps to the tasks of its own thread.
+    const anyThread = !!turn && !turn.external && (!turn.isScheduled || turn.mailFromUser === true);
     void (async () => {
       try {
         const bridge = this.taskBridge;
