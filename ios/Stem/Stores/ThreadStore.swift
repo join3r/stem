@@ -160,7 +160,14 @@ final class ThreadStore {
                 after = i
                 continue
             }
-            let at = after.map { $0 + 1 } ?? out.count
+            var at = after.map { $0 + 1 } ?? out.count
+            // A reply streaming for a turn started elsewhere (another device)
+            // came in before its user message did: it still goes under that
+            // message once history has it, not above it.
+            if m.role == "assistant", let rt = m.runtimeTurnId,
+               let u = out.lastIndex(where: { $0.role == "user" && ($0.runtimeTurnId == rt || $0.turnId == rt) }), u >= at {
+                at = u + 1
+            }
             out.insert(m, at: min(at, out.count))
             after = at
         }

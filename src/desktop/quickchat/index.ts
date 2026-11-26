@@ -40,6 +40,7 @@ import { PillTurns, type PillEventParams } from './pill-turns';
 import { activityLabel } from '../../shared/activity';
 import type {
   BackendEventEnvelope,
+  ChatQueueChanged,
   ItemEventParams,
   LiveTurnInfo,
   ManageIntent,
@@ -1370,6 +1371,42 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
     }
   }
 
+  /** Turns the chat queue started, by thread, until their start is known good. */
+  const queueDrains = new Map<string, { turnId: string; ids: string[] }>();
+
+  /**
+   * The chat queue (server/chat-queue.ts) sent a chat's waiting messages as its
+   * next turn. No startTurn passed through this process for it, so neither the
+   * pill nor a panel that owns the chat knew a turn was running: the pill kept
+   * "Answer ready" over a reply still being written. Adopt it here, as
+   * runQuickChat does for a turn the panel sends itself. A start that failed
+   * brings the messages back (same ids): stand down again then.
+   */
+  function noteQueueChange(change: ChatQueueChanged): void {
+    const drain = queueDrains.get(change.threadId);
+    if (drain && change.items.some((item) => drain.ids.includes(item.id))) {
+      queueDrains.delete(change.threadId);
+      pillTurns.abandon(drain.turnId);
+      const panel = ownerOf(change.threadId);
+      if (panel && panel.turnId === drain.turnId && panel.overlay.turnRunning) {
+        panel.overlay.settleTurn(Date.now());
+        if (hudShows(panel)) hideHud();
+        if (panel.group) pushTabs(panel.group);
+      }
+    }
+    const sent = change.sent;
+    if (!sent) return;
+    queueDrains.set(change.threadId, { turnId: sent.turnId, ids: sent.ids });
+    pillTurns.submit({ input: sent.text, threadId: change.threadId, turnId: sent.turnId });
+    pillTurns.accepted(sent.turnId);
+    const panel = ownerOf(change.threadId);
+    if (!panel || panel.resetBarrier.pending) return;
+    panel.turnId = sent.turnId;
+    panel.overlay.beginTurn(Date.now());
+    if (panel.group) pushTabs(panel.group);
+    if (!inSight(panel) || miniShown(panel.group)) showPanelHud(panel, { phase: 'working', label: 'Working…' });
+  }
+
   return {
     submitHudTurn(input) { pillTurns.submit(input); },
     acceptHudTurn(turnId) { pillTurns.accepted(turnId); },
@@ -1613,6 +1650,7 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
     shortcutStatus: quickChatShortcutStatus,
 
     sendToOverlay(channel, payload) {
+      if (channel === 'chats:queueChanged') noteQueueChange(payload as ChatQueueChanged);
       // Every approval ask and answer funnels through here (live and replayed).
       if (APPROVAL_REQUESTS.has(channel) || APPROVAL_RESOLUTIONS.has(channel)) noteApproval(channel, payload);
       if (APPROVAL_REQUESTS.has(channel)) {
