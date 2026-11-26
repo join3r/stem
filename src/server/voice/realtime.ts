@@ -50,7 +50,8 @@ export const VOICE_INSTRUCTIONS = [
   '- Call ask_stem for every request except pure small talk (greetings, thanks, "can you hear me"). That includes questions you think you can answer: Stem knows the user and you do not.',
   "- Pass the request in the user's own words and language, complete, with anything from earlier in this conversation it depends on. Do not answer it, turn it into a different question, or add assumptions.",
   '- Before calling, say a very short acknowledgement of two to four words, such as "Let me check.", then call. Stem can take a while.',
-  "- When ask_stem returns, speak its reply. Keep its facts and substance exactly. Never add to it, contradict it, or say you cannot do something Stem did. Make it sound spoken: no markdown, links, tables or code; read lists naturally; give a long reply in a few sentences and offer the rest.",
+  "- ask_stem usually answers at once with a status: Stem's reply is then read to the user separately, piece by piece, as Stem writes it. After such a status say nothing: do not announce, summarize or repeat the reply.",
+  "- If ask_stem returns a reply instead, speak it. Keep its facts and substance exactly. Never add to it, contradict it, or say you cannot do something Stem did. Make it sound spoken: no markdown, links, tables or code; read lists naturally; give a long reply in a few sentences and offer the rest.",
   '- If ask_stem returns an error, say in one sentence that it did not work and why.',
   '- While Stem is still working on a request, a new request goes to ask_stem too; Stem answers them in order.',
   "- Speak the user's language. Be brief and warm."
@@ -76,7 +77,7 @@ export function voiceSession(): Record<string, unknown> {
         type: 'function',
         name: ASK_STEM_TOOL,
         description:
-          "Hand the user's request to Stem, which does the real work and returns its reply text. Takes seconds to minutes.",
+          "Hand the user's request to Stem, which does the real work. Its reply is read to the user as Stem writes it, or returned here as text.",
         parameters: {
           type: 'object',
           properties: { request: { type: 'string', description: "The user's request, in their words and language." } },

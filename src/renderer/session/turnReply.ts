@@ -1,5 +1,5 @@
 import { eventTurnId, isSettledMethod } from '../../shared/settledTurns';
-import type { BackendEventEnvelope, ItemEventParams, TurnCompletedParams } from '../../shared/types';
+import type { AgentMessageDeltaParams, BackendEventEnvelope, ItemEventParams, TurnCompletedParams } from '../../shared/types';
 
 /** Ten minutes: a long tool turn, but not a call left waiting forever. */
 export const TURN_REPLY_TIMEOUT_MS = 10 * 60_000;
@@ -24,9 +24,15 @@ export interface TurnReplyWaiter {
  */
 export function waitForTurnReply(
   subscribe: (listener: (event: BackendEventEnvelope) => void) => () => void,
-  timeoutMs = TURN_REPLY_TIMEOUT_MS
+  timeoutMs = TURN_REPLY_TIMEOUT_MS,
+  /** The watched turn's reply text so far, each time it grows — so a voice
+   *  call can start reading before the turn settles. */
+  onText?: (text: string) => void
 ): TurnReplyWaiter {
   const texts = new Map<string, string>();
+  // The streamed reply per turn (deltas folded at their offsets), kept until
+  // the turn is named like everything else.
+  const streamed = new Map<string, string>();
   const settled = new Map<string, { method: string; error?: string }>();
   let watched: string | null = null;
   let watchedThread: string | null = null;
@@ -64,11 +70,32 @@ export function waitForTurnReply(
     }
     const turnId = eventTurnId(event.params);
     if (!turnId) return;
-    if (event.method === 'item/completed') {
+    if (event.method === 'item/agentMessage/delta') {
+      const p = event.params as AgentMessageDeltaParams;
+      if (typeof p.delta !== 'string' || !p.delta) return;
+      const prev = streamed.get(turnId) ?? '';
+      // Same folding as the chat bubble (shared/chatState.ts): a resent chunk
+      // at a known offset is not read twice.
+      const off = p.offset;
+      const next =
+        typeof off !== 'number' || off < 0 || off > prev.length
+          ? prev + p.delta
+          : prev.slice(off, off + p.delta.length) === p.delta
+            ? prev
+            : prev.slice(0, off) + p.delta;
+      if (next === prev) return;
+      streamed.set(turnId, next);
+      if (turnId === watched && !done) onText?.(next);
+    } else if (event.method === 'item/completed') {
       const item = (event.params as ItemEventParams).item;
       // The last completed agent message is the reply; earlier ones are
       // commentary between tool calls.
-      if (item?.type === 'agentMessage' && typeof item.text === 'string') texts.set(turnId, item.text);
+      if (item?.type === 'agentMessage' && typeof item.text === 'string') {
+        texts.set(turnId, item.text);
+        const changed = streamed.get(turnId) !== item.text;
+        streamed.set(turnId, item.text);
+        if (changed && turnId === watched && !done) onText?.(item.text);
+      }
     } else if (isSettledMethod(event.method)) {
       settled.set(turnId, { method: event.method, error: (event.params as TurnCompletedParams).error });
       if (turnId === watched) settle(turnId);
@@ -78,7 +105,10 @@ export function waitForTurnReply(
   return {
     promise,
     watch(turnId) {
+      if (watched === turnId) return;
       watched = turnId;
+      const sofar = streamed.get(turnId);
+      if (sofar && !done) onText?.(sofar);
       settle(turnId);
     },
     watchThread(threadId) {

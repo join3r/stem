@@ -87,3 +87,21 @@ describe('waitForTurnReply worker exits', () => {
     await expect(w.promise).rejects.toThrow('worker stopped');
   });
 });
+
+describe('waitForTurnReply streaming', () => {
+  it('reports the watched turn text as it grows, including deltas seen before naming it', async () => {
+    const b = bus();
+    const seen: string[] = [];
+    const w = waitForTurnReply(b.subscribe, undefined, (t) => seen.push(t));
+    b.emit('item/agentMessage/delta', { threadId: 't', turnId: 'turn-1', itemId: 'turn-1', delta: 'Hel', offset: 0 });
+    b.emit('item/agentMessage/delta', { threadId: 't', turnId: 'other', itemId: 'other', delta: 'nope', offset: 0 });
+    w.watch('turn-1');
+    b.emit('item/agentMessage/delta', { threadId: 't', turnId: 'turn-1', itemId: 'turn-1', delta: 'lo.', offset: 3 });
+    // A resent chunk at the same offset changes nothing.
+    b.emit('item/agentMessage/delta', { threadId: 't', turnId: 'turn-1', itemId: 'turn-1', delta: 'lo.', offset: 3 });
+    b.emit('item/completed', msg('turn-1', 'Hello.'));
+    b.emit('turn/completed', end('turn-1'));
+    await expect(w.promise).resolves.toBe('Hello.');
+    expect(seen).toEqual(['Hel', 'Hello.']);
+  });
+});

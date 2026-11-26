@@ -43,7 +43,7 @@ function micError(e: unknown): string {
 const CAN_CALL = typeof window !== 'undefined' && typeof RTCPeerConnection !== 'undefined' && !!window.stem?.voiceConnect;
 
 /** One voice call at a time per window; `ask` is read at call time, so it may change between renders. */
-export function useVoiceCall(ask: (request: string) => Promise<string>): VoiceCall {
+export function useVoiceCall(ask: (request: string, onText: (text: string) => void) => Promise<string>): VoiceCall {
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [activity, setActivity] = useState<VoiceActivity>('listening');
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +103,7 @@ export function useVoiceCall(ask: (request: string) => Promise<string>): VoiceCa
           send: (event) => {
             if (channel.readyState === 'open') channel.send(JSON.stringify(event));
           },
-          ask: (request) => askRef.current(request),
+          ask: (request, onText) => askRef.current(request, onText),
           onActivity: (a) => {
             if (stillMine()) setActivity(a);
           },

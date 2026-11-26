@@ -1038,7 +1038,7 @@ export default function App() {
   // undefined = no call; null = a draft the first request will turn into a chat.
   const voiceThreadRef = useRef<string | null | undefined>(undefined);
   const askStem = useCallback(
-    async (request: string): Promise<string> => {
+    async (request: string, onText?: (text: string) => void): Promise<string> => {
       // Requests queue (voiceEvents.ts), and the previous reply's settle can
       // reach this chat's state a frame after its waiter saw it — wait for the
       // chat to go idle rather than be refused as busy.
@@ -1046,7 +1046,7 @@ export default function App() {
       for (let waited = 0; core.store.getThread(key)?.running && waited < VOICE_IDLE_WAIT_MS; waited += 100) {
         await new Promise((r) => setTimeout(r, 100));
       }
-      const waiter = waitForTurnReply((listener) => window.stem.onBackendEvent(listener));
+      const waiter = waitForTurnReply((listener) => window.stem.onBackendEvent(listener), undefined, onText);
       let started = false;
       let answered = false;
       await onSend(request, [], {
