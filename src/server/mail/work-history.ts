@@ -106,7 +106,13 @@ export function parseWorkHistory(
   for (const [index, line] of text.split('\n').entries()) {
     if (!line.trim()) continue;
     let entry: RecordValue | undefined;
-    try { entry = record(JSON.parse(line)); } catch { if (current) corrupt = true; continue; }
+    try {
+      entry = record(JSON.parse(line));
+    } catch {
+      // quiet: a bad line inside the current run marks it corrupt, which sets an error on that run.
+      if (current) corrupt = true;
+      continue;
+    }
     if (entry?.type !== 'message') continue;
     const message = record(entry.message);
     if (!message) { if (current) corrupt = true; continue; }

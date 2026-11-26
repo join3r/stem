@@ -438,6 +438,7 @@ function resolvePolicyInput(target: string, cwd: string): string {
     try {
       normalized = fileURLToPath(normalized);
     } catch {
+      // quiet: a malformed file:// URL falls back to the ordinary path resolver; pi rejects it too.
       // Let the ordinary path resolver handle a malformed URL. pi will reject it
       // too, and the policy check remains deterministic rather than throwing.
     }
@@ -452,6 +453,7 @@ function canonicalizePolicyAbsolutePath(absolutePath: string): string {
   try {
     return realpathSync(candidate);
   } catch {
+    // quiet: a missing target is expected for a write; the lstat walk below resolves it.
     // A write target may not exist yet. Walk each existing component with lstat
     // so a *dangling* symlink is still followed (realpath alone cannot resolve a
     // leaf link whose destination has not been created). Restart after every link
@@ -469,6 +471,7 @@ function canonicalizePolicyAbsolutePath(absolutePath: string): string {
       try {
         stat = lstatSync(next);
       } catch {
+        // quiet: the first missing component ends the walk; the rest is appended unresolved.
         return resolve(cursor, ...parts.slice(i));
       }
       if (stat.isSymbolicLink()) {
@@ -495,6 +498,7 @@ function policyPathExists(path: string): boolean {
     accessSync(path, fsConstants.F_OK);
     return true;
   } catch {
+    // quiet: answering "does not exist" is the purpose of this check.
     return false;
   }
 }

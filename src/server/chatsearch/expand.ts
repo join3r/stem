@@ -82,6 +82,7 @@ export async function expandQuery(raw: string, llm: LlmClient | null): Promise<s
     cache.set(key, result); // cache only a real expansion
     return result;
   } catch {
+    // quiet: expansion is an optional extra; the search still runs on the raw query and answers.
     // Timeout / backend error → same-language search on the raw query (not cached).
     return [...out];
   }

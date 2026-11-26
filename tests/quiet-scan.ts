@@ -76,9 +76,35 @@ function blankLiterals(source: string): string {
       let j = i + 1;
       while (j < source.length && source[j] !== c) j += source[j] === '\\' ? 2 : 1;
       blankTo(j + 1);
+    } else if (c === '/' && startsRegex(source, i)) {
+      // A regex literal: a quote inside it (`/id="[^"]*"/`) is not a string, and
+      // reading it as one would blank the rest of the file out of step.
+      let j = i + 1;
+      let inClass = false;
+      while (j < source.length && source[j] !== '\n' && (inClass || source[j] !== '/')) {
+        if (source[j] === '\\') j++;
+        else if (source[j] === '[') inClass = true;
+        else if (source[j] === ']') inClass = false;
+        j++;
+      }
+      blankTo(j + 1);
     } else i++;
   }
   return out.join('');
+}
+
+/**
+ * Whether the `/` at `at` opens a regex literal rather than dividing: true when
+ * the code before it ends in an operator, an opening bracket or a keyword that
+ * takes an expression, which is where a division cannot stand.
+ */
+function startsRegex(source: string, at: number): boolean {
+  let k = at - 1;
+  while (k >= 0 && /\s/.test(source[k])) k--;
+  if (k < 0) return true;
+  if ('(,=:[!&|?{};+-*%<>~^'.includes(source[k])) return true;
+  const word = /([A-Za-z_$]+)$/.exec(source.slice(Math.max(0, k - 10), k + 1))?.[1];
+  return word !== undefined && ['return', 'typeof', 'case', 'in', 'of', 'void', 'yield', 'await', 'delete', 'throw', 'new'].includes(word);
 }
 
 /** Index just past the `}` that closes a block whose `{` was at `open`. */

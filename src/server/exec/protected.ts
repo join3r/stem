@@ -57,6 +57,7 @@ function canonicalish(p: string, h: Host): string {
   try {
     return realpathSync(resolved);
   } catch {
+    // quiet: a path not on disk is normal here; the walk below canonicalizes its nearest existing ancestor.
     // Not on disk (yet, or not on this machine): canonicalize the nearest
     // existing ancestor and append the missing tail, so a symlinked parent —
     // `scratch/link -> /run/secrets` with `link/key` never stat'ed — still
@@ -73,6 +74,7 @@ function canonicalish(p: string, h: Host): string {
     try {
       return P.join(realpathSync(head), ...tail);
     } catch {
+      // quiet: this ancestor does not exist either; the loop tries the next one up.
       // keep climbing
     }
   }
@@ -110,6 +112,7 @@ export function readProtectedRoots(
   try {
     raw = readFileSync(path, 'utf8');
   } catch {
+    // quiet: no protected-roots.json means no extra protected roots; a malformed one still throws below.
     return [];
   }
   const parsed = JSON.parse(raw) as { roots?: unknown };
@@ -132,6 +135,7 @@ export function readGrantedReadRoots(
   try {
     raw = readFileSync(path, 'utf8');
   } catch {
+    // quiet: no protected-roots.json means no extra read roots; a malformed one still throws below.
     return [];
   }
   const parsed = JSON.parse(raw) as { read?: unknown };
@@ -154,6 +158,7 @@ export function readMirrorRoots(
   try {
     raw = readFileSync(path, 'utf8');
   } catch {
+    // quiet: no protected-roots.json means no mirrors.
     return [];
   }
   const parsed = JSON.parse(raw) as { mirrors?: unknown };

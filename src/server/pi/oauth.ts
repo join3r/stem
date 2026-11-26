@@ -127,6 +127,7 @@ async function discoverProtectedResource(mcpUrl: string, signal: AbortSignal): P
     const m = wwwAuth?.match(/resource_metadata="([^"]+)"/);
     if (m) resourceMetaUrl = m[1];
   } catch {
+    // quiet: the probe is optional; the well-known path below is the standard fallback.
     throwIfAborted(signal);
     // fall through to the well-known path
   }
@@ -142,6 +143,7 @@ async function discoverProtectedResource(mcpUrl: string, signal: AbortSignal): P
     if (Array.isArray(servers) && typeof servers[0] === 'string') authServer = servers[0];
     if (Array.isArray(prm.scopes_supported)) scopes = prm.scopes_supported as string[];
   } catch {
+    // quiet: RFC 9728 metadata is optional; the resource origin is assumed as the auth server.
     throwIfAborted(signal);
     // some servers skip RFC 9728 — assume the AS lives at the resource origin
   }
@@ -157,6 +159,7 @@ async function discoverAuthServer(issuer: string, signal: AbortSignal): Promise<
     try {
       return (await fetchJson(url, signal)) as AsMetadata;
     } catch {
+      // quiet: one candidate failing is expected; the loop tries the next and throws if none answer.
       throwIfAborted(signal);
       // try the next well-known location
     }
