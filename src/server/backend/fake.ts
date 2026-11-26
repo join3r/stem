@@ -295,6 +295,8 @@ export class FakeBackend extends EventEmitter implements ChatBackend {
       role: 'user',
       content: text,
       turnId,
+      // As pi's history does: the live bubble and the saved one are one message.
+      runtimeTurnId: turnId,
       createdAt: new Date().toISOString(),
       ...(input.scheduled ? { scheduled: { at: input.scheduled.at } } : {})
     });
@@ -326,6 +328,40 @@ export class FakeBackend extends EventEmitter implements ChatBackend {
     this.clearActiveTimer();
     this.activeTurn = null;
     this.settle(turn, 'aborted');
+  }
+
+  /** Steers the model read, by id (steerConsumed reads each once). */
+  private steersRead = new Set<string>();
+
+  /**
+   * The pi runtime's steer, scripted: the "model" reads the message half a
+   * second later if the turn is still running — long enough for a test to see
+   * the queued row turn to "steering", short enough for a slow turn.
+   */
+  async steerTurn(turnId: string, message: string): Promise<string | null> {
+    const turn = this.activeTurn;
+    if (!turn || turn.turnId !== turnId) return null;
+    const steerId = `e2e-steer-${++this.seq}`;
+    setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      this.steersRead.add(steerId);
+      this.ensureThread(turn.threadId).messages.push({
+        id: `user-${steerId}`,
+        role: 'user',
+        content: message,
+        turnId: steerId,
+        steered: true,
+        createdAt: new Date().toISOString()
+      });
+      this.emitEvent('turn/steered', { threadId: turn.threadId, turnId, steerId, text: message });
+    }, 500);
+    return steerId;
+  }
+
+  steerConsumed(steerId: string): boolean {
+    const read = this.steersRead.has(steerId);
+    this.steersRead.delete(steerId);
+    return read;
   }
 
   interruptThread(threadId: string, reason?: string): boolean {

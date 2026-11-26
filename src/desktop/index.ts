@@ -764,7 +764,8 @@ app.whenReady().then(async () => {
     mirrorHost,
     claudeExport: claudeExport!,
     themeChanged,
-    cachedThread: (threadId) => proxy?.cachedThread(threadId)
+    cachedThread: (threadId) => proxy?.cachedThread(threadId),
+    serverChannels: () => channels
   });
   // A theme file saved, added or removed in the themes folder is the same event
   // as picking one: every window repaints and the picker re-lists.

@@ -305,6 +305,9 @@ const TOOL_PATH_KEYS = ['path', 'file_path', 'filename'] as const;
  * Stamp the turn origin on normalized events, including terminal events.
  * Keep the existing mail marker for consumers of the older event shape.
  */
+/** The id marker steerTurn puts ahead of a steered message (and its newline). */
+const STEER_MARKER_RE = /<!--stem:steer id="[^"]*"-->\n?/g;
+
 function tagTurnEvent(params: unknown, turn: Pick<TurnContext, 'isMail' | 'origin' | 'parked'>): unknown {
   if (typeof params !== 'object' || params === null) return params;
   return {
@@ -2630,7 +2633,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         }
         continue;
       }
-      const { text: content, images, scheduled } = this.contentToParts(entry.message.content);
+      const { text: content, images, scheduled, steered } = this.contentToParts(entry.message.content);
       if (role === 'user') {
         flushTurnImages();
         turnImages = [];
@@ -2654,7 +2657,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
             ...(runtimeTurnId ? { runtimeTurnId } : {}),
             ...(entry.timestamp ? { createdAt: entry.timestamp } : {}),
             ...(images.length ? { attachments: images } : {}),
-            ...(scheduled ? { scheduled } : {})
+            ...(scheduled ? { scheduled } : {}),
+            ...(steered ? { steered: true } : {})
           });
       } else if (role === 'assistant') {
         if (Array.isArray(entry.message.content)) {
@@ -4547,7 +4551,18 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
             : Array.isArray(message.content)
               ? message.content.map((part: { text?: unknown }) => (typeof part?.text === 'string' ? part.text : '')).join('')
               : '';
-        for (const steer of turn.steers) if (text.includes(`<!--stem:steer id="${steer.id}"-->`)) this.steersRead.set(steer.id, true);
+        for (const steer of turn.steers) {
+          if (!text.includes(`<!--stem:steer id="${steer.id}"-->`) || this.steersRead.get(steer.id) === true) continue;
+          this.steersRead.set(steer.id, true);
+          // The moment the model reads it: chat clients draw the steered message
+          // into the running turn, and the chat queue drops its row.
+          this.emitEvent('turn/steered', tagTurnEvent({
+            threadId: turn.threadId,
+            turnId: turn.turnId,
+            steerId: steer.id,
+            text: steer.message.replace(STEER_MARKER_RE, '')
+          }, turn));
+        }
       }
     }
     const { events, done } = normalizePiEvent(ev, turn);
@@ -5867,6 +5882,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     text: string;
     images: MessageAttachment[];
     scheduled?: { at: string };
+    steered?: boolean;
   } {
     if (typeof content === 'string') return this.stripMarkers(content, []);
     if (!Array.isArray(content)) return { text: '', images: [] };
@@ -5897,7 +5913,11 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     text: string;
     images: MessageAttachment[];
     scheduled?: { at: string };
+    steered?: boolean;
   } {
+    // A message steered into a running turn (steerTurn) carries its id marker.
+    const steered = raw.includes('<!--stem:steer id="');
+    if (steered) raw = raw.replace(STEER_MARKER_RE, '');
     const sched = raw.match(SCHED_STRIP_RE);
     // Ids buildMessage gave the attached images, in attachment order.
     const ids = parseImagesMarker(raw);
@@ -5905,7 +5925,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     const text = stripCiteMarkers(
       raw.replace(SCHED_STRIP_RE, '').replace(MAIL_STRIP_RE, '').replace(CONTEXT_STRIP_RE, '')
     );
-    return sched ? { text, images, scheduled: { at: sched[1] } } : { text, images };
+    return { text, images, ...(sched ? { scheduled: { at: sched[1] } } : {}), ...(steered ? { steered: true } : {}) };
   }
 
   // Last local-provider catalog sync (models.json); throttles listModels re-probes.

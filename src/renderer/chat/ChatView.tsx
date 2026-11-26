@@ -25,8 +25,10 @@ import {
   ChevronRight,
   Clock,
   Lock,
-  Share2
+  Share2,
+  CornerDownRight
 } from 'lucide-react';
+import type { ComposerQueue } from './QueuedMessages';
 import type {
   ActivityItem,
   ChatMessage,
@@ -187,6 +189,8 @@ interface ChatViewProps {
   onNoteSaved?: () => void;
   /** Show the chat's pinboard. Main window only — Quick Chat is too narrow and too brief. */
   pinboard?: boolean;
+  /** The chat queue, passed through to the composer (see ComposerQueue). */
+  queue?: ComposerQueue;
 }
 
 // Build the inline meta label: "Claude Opus · Claude · High". Resolves the model
@@ -440,7 +444,8 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   onDraftChange,
   onNoteSaved,
   pinboard = false,
-  voice
+  voice,
+  queue
 }: ChatViewProps, ref) {
   const board = useChatPins(pinboard ? threadId : null);
   // Draft skills this chat's recordings became (recorder-store.ts): loaded on
@@ -580,7 +585,8 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   const liveBubbleId = running
     ? (activeTurnId
         ? messages.find(
-            (m) => m.role === 'assistant' && (m.runtimeTurnId === activeTurnId || m.turnId === activeTurnId)
+            // Not a part that ended where a steered message came in.
+            (m) => m.role === 'assistant' && m.steerCut === undefined && (m.runtimeTurnId === activeTurnId || m.turnId === activeTurnId)
           )?.id
         : undefined) ?? streamingId
     : null;
@@ -687,6 +693,15 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
             {pinsOn && m.role !== 'system' && messagePinOf(m) && (
               <span className="message-pinned" title="Pinned to this chat" aria-label="Pinned to this chat">
                 <Pin size={11} />
+              </span>
+            )}
+            {m.role === 'user' && m.steered && (
+              <span
+                className="message-steered"
+                title="Sent while Stem was answering; it read this mid-answer"
+              >
+                <CornerDownRight size={11} aria-hidden="true" />
+                sent while working
               </span>
             )}
             {metaText && (
@@ -1051,6 +1066,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
         onNoteSaved={onNoteSaved}
         onPinNote={pinsOn ? pinNote : undefined}
         voice={voice}
+        queue={queue}
       />
     </div>
     </FormHostContext.Provider>

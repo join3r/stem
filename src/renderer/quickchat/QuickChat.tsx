@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Sparkles, SquarePen, PanelRight, Globe, NotebookPen, Check, Zap, X, Plug, PlugZap, AppWindow, Plus, Minus, ShieldAlert } from 'lucide-react';
 import type { ModelSummary, QuickChatMini, QuickChatSettings, QuickChatTabs, QuickChatWindow, TurnAttachment, WindowMcpSuggestion } from '../../shared/types';
 import { ChatView } from '../chat/ChatView';
@@ -23,6 +23,8 @@ import {
   type SessionCore
 } from '../session/turns';
 import { useThreadStates } from '../session/store';
+import { ChatQueueStore, applyChatQueueChange, chatQueueSupported, useChatQueue } from '../session/chatQueue';
+import type { ComposerQueue } from '../chat/QueuedMessages';
 import { useWebSearch } from '../webSearch';
 import { createPictureStager, type PictureStager } from './pictureStaging';
 import { windowPictureAttachments } from './windowPicture';
@@ -401,6 +403,65 @@ export function QuickChat() {
     [core, modelId, effort, serviceTier, format, threadId, updateChatState]
   );
 
+  // The chat queue, as in the main window (session/chatQueue.ts): once the
+  // panel's chat has a thread, a message sent while it answers waits on the
+  // server and goes out as the next turn.
+  const chatQueues = useMemo(() => new ChatQueueStore(), []);
+  const queueDrainsRef = useRef(new Map<string, { turnId: string; ids: string[] }>());
+  const [queueSupported, setQueueSupported] = useState(false);
+  useEffect(() => {
+    void chatQueueSupported().then(setQueueSupported);
+  }, []);
+  useEffect(
+    () =>
+      window.stem.onChatQueueChanged((change) =>
+        applyChatQueueChange(
+          core,
+          chatQueues,
+          queueDrainsRef.current,
+          change,
+          change.threadId === threadIdRef.current ? QC_KEY : null
+        )
+      ),
+    [core, chatQueues]
+  );
+  useEffect(() => {
+    if (!queueSupported || !threadId) return;
+    const id = threadId;
+    void window.stem.listChatQueue(id).then((items) => chatQueues.set(id, items), () => undefined);
+  }, [queueSupported, threadId, chatQueues]);
+  const queueItems = useChatQueue(chatQueues, threadId);
+  const chatQueue = useMemo<ComposerQueue | undefined>(() => {
+    if (!queueSupported || !threadId) return undefined;
+    const id = threadId;
+    return {
+      items: queueItems,
+      enqueue: async (text, attachments, steer) => {
+        const item = await window.stem.enqueueChatMessage({
+          input: text,
+          threadId: id,
+          surface: 'quickChat',
+          model: modelId ?? undefined,
+          effort: effort ?? undefined,
+          serviceTier,
+          attachments: attachments.length ? attachments : undefined
+        });
+        if (steer && item.canSteer && item.state === 'queued') await window.stem.steerQueuedMessage(item.id);
+      },
+      update: async (qid, text) => {
+        await window.stem.updateQueuedMessage(qid, text);
+      },
+      remove: async (qid) => {
+        await window.stem.removeQueuedMessage(qid);
+      },
+      steer: async (qid) => {
+        await window.stem.steerQueuedMessage(qid);
+      },
+      sendNow: () => window.stem.sendChatQueue(id),
+      take: async () => (await window.stem.takeChatQueue(id)).map((t) => ({ text: t.text, attachments: t.attachments ?? [] }))
+    };
+  }, [queueSupported, threadId, queueItems, modelId, effort, serviceTier]);
+
   const onInterrupt = useCallback(async () => {
     await interruptActiveTurn(core, {
       pendingKey: QC_KEY,
@@ -730,6 +791,7 @@ export function QuickChat() {
             webSearch={searchOn}
             onToggleWebSearch={toggleWebSearch}
             onNoteSaved={() => window.stem.hideQuickChat()}
+            queue={chatQueue}
           />
         </div>
         <McpApprovalCard />

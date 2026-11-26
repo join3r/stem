@@ -10,6 +10,7 @@ import type {
   AuthProviderId,
   AuthUiEvent,
   BackendEventEnvelope,
+  ChatQueueChanged,
   ChatPinInput,
   ChatPinPatch,
   ChatsSettings,
@@ -119,6 +120,19 @@ const api: StemApi = {
     return () => ipcRenderer.removeListener('auth:event', handler);
   },
   startTurn: (input: StartTurnInput) => ipcRenderer.invoke('backend:startTurn', input),
+  enqueueChatMessage: (input: StartTurnInput) => ipcRenderer.invoke('chats:enqueue', input),
+  listChatQueue: (threadId?: string | null) => ipcRenderer.invoke('chats:queueList', threadId ?? null),
+  updateQueuedMessage: (id: string, text: string) => ipcRenderer.invoke('chats:queueUpdate', id, text),
+  removeQueuedMessage: (id: string) => ipcRenderer.invoke('chats:queueRemove', id),
+  steerQueuedMessage: (id: string) => ipcRenderer.invoke('chats:queueSteer', id),
+  takeChatQueue: (threadId: string) => ipcRenderer.invoke('chats:queueTake', threadId),
+  sendChatQueue: (threadId: string) => ipcRenderer.invoke('chats:queueSend', threadId),
+  onChatQueueChanged: (listener: (change: ChatQueueChanged) => void) => {
+    const handler = (_e: unknown, change: ChatQueueChanged) => listener(change);
+    ipcRenderer.on('chats:queueChanged', handler);
+    return () => ipcRenderer.removeListener('chats:queueChanged', handler);
+  },
+  serverChannels: () => ipcRenderer.invoke('client:serverChannels'),
   interruptTurn: (turnId: string) => ipcRenderer.invoke('backend:interruptTurn', turnId),
   newConversation: () => ipcRenderer.invoke('backend:newConversation'),
   openFiles: () => ipcRenderer.invoke('dialog:openFiles'),

@@ -125,6 +125,12 @@ export function liveTurnSnapshot(): LiveTurnInfo[] {
   }));
 }
 
+/** The turn running in `threadId`: its id ('' while unknown), or null when idle. */
+export function liveTurnIdFor(threadId: string): string | null {
+  const turn = live.get(threadId);
+  return turn ? turn.turnId : null;
+}
+
 /**
  * How long the turn in `threadId` has been running, or null when none is. Read
  * by the push triggers just BEFORE the terminal event is folded in — this fold

@@ -28,7 +28,8 @@ export type ShortcutId =
   | 'snooze-thread'
   | 'toggle-read'
   | 'open-settings'
-  | 'send';
+  | 'send'
+  | 'steer';
 
 /** One key combination, before it becomes either a keycap or a keydown predicate. */
 export interface Chord {
@@ -198,6 +199,15 @@ export const SHORTCUTS: ShortcutDef[] = [
     label: 'Send',
     description: 'sends the message; Shift+Enter starts a new line instead',
     chord: { key: 'Enter', macKey: '⏎' },
+    bound: false
+  },
+  // While an answer runs, Enter queues the message for when it ends; this one
+  // hands it to the running answer instead. The textarea reads it, like Send.
+  {
+    id: 'steer',
+    label: 'Send into the running answer',
+    description: 'while an answer is being written, hands your message to it now instead of queueing it for afterwards; the model reads it at its next step',
+    chord: { mod: true, key: 'Enter', macKey: '⏎' },
     bound: false
   }
 ];

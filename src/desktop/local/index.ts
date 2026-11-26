@@ -124,6 +124,8 @@ export interface LocalIpcDeps {
   themeChanged(state: ThemeState): void;
   /** The offline cache's copy of a transcript (see ServerProxy.cachedThread). */
   cachedThread(threadId: string): unknown;
+  /** The channels the server listed at connect time (GET /channels). */
+  serverChannels(): readonly string[];
 }
 
 export function registerLocalIpc(deps: LocalIpcDeps): void {
@@ -156,6 +158,11 @@ export function registerLocalIpc(deps: LocalIpcDeps): void {
   // its way — on a slow link, or one busy streaming two running chats, that
   // round trip is seconds the person used to stare at the previous chat for.
   handleLocal('chats:cached', (_e, threadId: string) => deps.cachedThread(threadId) ?? null);
+
+  // What the server answers, for features a window must not offer to an older
+  // server (a desktop updates itself; the server it talks to may not have). The
+  // chat queue asks before turning Enter-while-running into chats:enqueue.
+  handleLocal('client:serverChannels', () => [...deps.serverChannels()]);
 
   // Settings → Server. Pairing is the whole act: the address and the credential
   // are written together, because a token means nothing to a server that never

@@ -144,6 +144,11 @@ final class Session {
     private(set) var webSearch = false
     /// Settings → Features → Voice chat; the server refuses a call when it is off.
     private(set) var voiceAllowed = false
+    /// The server's channels (GET /channels), for features an older server lacks.
+    private(set) var channels: Set<String> = []
+    /// Messages sent while a reply runs wait on the server (`chats:enqueue`)
+    /// instead of the composer refusing them.
+    var chatQueue: Bool { channels.contains("chats:enqueue") }
     var prefs = ComposerPrefs.load()
     /// The chat on screen, so a push about it can stay quiet: its reply or
     /// approval card is already in front of the user.
@@ -212,6 +217,7 @@ final class Session {
     }
 
     func refreshShared() async {
+        if let c = try? await client.channels() { channels = Set(c) }
         await loadPersonas()
         if let m = try? await client.call("backend:listModels", as: [ModelSummary].self) {
             models = m

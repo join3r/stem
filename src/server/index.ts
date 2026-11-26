@@ -70,7 +70,8 @@ import {
   type TransportEndpoint
 } from './startup/transport';
 import { setActivityEmitter } from './activity';
-import { foldTurnEvent, liveTurnCount, noteTurnStart } from './live-turns';
+import { foldTurnEvent, liveTurnCount, liveTurnIdFor, noteTurnStart } from './live-turns';
+import { ChatQueue } from './chat-queue';
 import { startTurnOnce } from './start-turn-once';
 import { pushApprovalRequest, pushMailReceived, pushPersonMail, pushTurnFinished, type ApprovalPushKind } from './push';
 import { mailShareOpened } from './share/notice';
@@ -242,6 +243,21 @@ let scheduleCurateAfterCreate: (() => void) | null = null;
 function emit(channel: string, payload: unknown): void {
   pushToClients(channel, payload);
 }
+
+/** Chat messages sent while a reply runs (server/chat-queue.ts). */
+const chatQueue = new ChatQueue({
+  liveTurn: liveTurnIdFor,
+  // Assigned where backend:startTurn is registered; a drain only ever runs
+  // after a turn, so after that.
+  startTurn: (caller, input) => {
+    if (!startQueuedTurn) throw new Error('The chat backend is not ready.');
+    return startQueuedTurn(caller, input);
+  },
+  steerTurn: (turnId, message) => runtime?.steerTurn?.(turnId, message) ?? Promise.resolve(null),
+  steerConsumed: (steerId) => runtime?.steerConsumed?.(steerId) ?? false,
+  emit: (payload) => emit('chats:queueChanged', payload)
+});
+let startQueuedTurn: ((caller: CallerContext, input: StartTurnInput) => Promise<StartTurnResult>) | null = null;
 
 /**
  * The other half of "something happened": wake a phone that is not looking at
@@ -474,8 +490,38 @@ function registerIpc(): void {
   });
 
   registerServer('backend:startTurn', (e, input: StartTurnInput) =>
-    startTurnOnce(input.turnId, () => startTurnNow(e, input))
+    startTurnOnce(input.turnId, () => startTurnTracked(e, input))
   );
+  // A start in flight counts as busy for the chat queue (server/chat-queue.ts):
+  // the prompt build can take seconds before the turn is live, and a message
+  // sent in that gap must wait for this turn rather than race it.
+  async function startTurnTracked(e: CallerContext, input: StartTurnInput): Promise<StartTurnResult> {
+    const end = chatQueue.beginStart(input.threadId);
+    try {
+      return await startTurnNow(e, input);
+    } finally {
+      end();
+    }
+  }
+  // Messages sent while a chat's reply runs: queued here, sent as one next
+  // turn when it ends, or steered into it (server/chat-queue.ts).
+  registerServer('chats:enqueue', async (e, input: StartTurnInput) => {
+    const rawAttachment = await transportedRawPath(e, (input.attachments ?? []).map((att) => att.path));
+    if (rawAttachment) {
+      throw new Error(
+        'Attachments over the transport carry upload handles or inline bytes, never server paths — POST the file to /upload first.'
+      );
+    }
+    lastInteractiveAt = Date.now();
+    return chatQueue.enqueue(e, input);
+  });
+  startQueuedTurn = startTurnTracked;
+  registerServer('chats:queueList', (_e, threadId?: string | null) => chatQueue.list(threadId ?? undefined));
+  registerServer('chats:queueUpdate', (_e, id: string, text: string) => chatQueue.update(id, text));
+  registerServer('chats:queueRemove', (_e, id: string) => chatQueue.remove(id));
+  registerServer('chats:queueTake', (_e, threadId: string) => chatQueue.take(threadId));
+  registerServer('chats:queueSend', (_e, threadId: string) => chatQueue.send(threadId));
+  registerServer('chats:queueSteer', (_e, id: string) => chatQueue.steer(id));
   async function startTurnNow(e: CallerContext, input: StartTurnInput): Promise<StartTurnResult> {
     // From a transported device, an attachment path can only name a file on
     // the SERVER — the remote clients upload first and pass staging handles
@@ -1197,6 +1243,17 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // phone role gone the narrowing selected every connected client anyway, and
     // the claim it read (`client:claimThread`) had no other reader — so both went.
     emit('backend:event', event);
+    // The chat queue follows the same stream: a steered message the model has
+    // read leaves the queue, and a chat whose turn ended sends what waited.
+    if (threadId && event.method === 'turn/steered') {
+      const steerId = (event.params as { steerId?: unknown } | undefined)?.steerId;
+      if (typeof steerId === 'string') chatQueue.steerRead(threadId, steerId);
+    } else if (threadId && isSettledMethod(event.method)) {
+      chatQueue.settled(threadId, eventTurnId(event.params), event.method);
+    } else if (threadId && event.method === 'process/exit') {
+      // The worker died under the turn: no terminal event follows.
+      chatQueue.settled(threadId, eventTurnId(event.params), 'turn/failed');
+    }
     // A long turn ending is the second thing worth a phone buzzing for: whoever
     // started it has had half a minute to walk away, and the answer is now
     // sitting there. Short turns push nothing — see MIN_TURN_PUSH_MS, which is

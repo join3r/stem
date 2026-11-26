@@ -1076,6 +1076,49 @@ button.primary:disabled { opacity: 0.55; cursor: default; }
   padding: var(--sp-1);
 }
 .attachment-remove:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+/* Messages queued while a reply runs (QueuedMessages.tsx): compact rows just
+   above the field, oldest first. */
+.queued-list { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-3); }
+.queued-row {
+  display: flex; align-items: center; gap: var(--sp-3);
+  min-height: 28px;
+  padding: 2px var(--sp-2) 2px var(--sp-4);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-13); color: var(--ink);
+}
+.queued-row.steering { border-style: solid; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.queued-icon { flex: none; display: inline-flex; color: var(--muted); }
+.queued-row.steering .queued-icon { color: var(--accent); }
+.queued-spin { animation: activity-spin 0.9s linear infinite; }
+.queued-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queued-note { color: var(--muted); font-size: var(--fs-12); }
+.queued-files { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: var(--fs-12); }
+.queued-edit {
+  flex: 1; min-width: 0;
+  font: inherit; color: var(--ink);
+  background: var(--field); border: 1px solid var(--accent); border-radius: var(--radius);
+  padding: 2px var(--sp-2); outline: none;
+}
+.queued-actions { flex: none; display: inline-flex; gap: 1px; }
+.queued-action {
+  border: none; background: none; cursor: pointer;
+  color: var(--muted); border-radius: var(--radius);
+  display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px;
+}
+.queued-action:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.queued-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .queued-spin { animation: none; } }
+/* Queue while a reply runs: Send sits beside Stop, a step quieter. */
+.icon-btn.send.queue { background: color-mix(in srgb, var(--accent) 80%, var(--field)); }
+/* A user message the model read mid-answer (steered). */
+.message-steered {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-weight: 400; color: var(--muted); font-size: var(--fs-11);
+}
+
 /* Composer note mode (`/note` / `//`): the chip marks the draft as a memory note. */
 .composer-field.note-mode { border-color: var(--accent); }
 .note-chip { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -5113,7 +5156,7 @@ select.vfield:focus { outline: none; border-radius: var(--radius-sm); box-shadow
   background: color-mix(in srgb, var(--accent) 13%, var(--surface));
 }
 :root[data-chat-layout='bubbles'] .message-user .message-who { justify-content: flex-end; margin-bottom: 0; }
-:root[data-chat-layout='bubbles'] .message-user .message-who:not(:has(.message-pinned, .message-meta)) { display: none; }
+:root[data-chat-layout='bubbles'] .message-user .message-who:not(:has(.message-pinned, .message-meta, .message-steered)) { display: none; }
 /* The hover actions hang under the bubble, aligned to its right edge. */
 :root[data-chat-layout='bubbles'] .message-user .message-actions { left: auto; right: 0; }
 /* The sent-at stamp sits just left of the bubble instead of in the far gutter

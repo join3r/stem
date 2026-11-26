@@ -47,6 +47,10 @@ const TRICKS = `## Tricks
   it into Stem and reuse it across chats.
 - **Enter** sends. **Shift+Enter** starts a new line. In mail, **Enter** starts a new
   line and **⌘↵** (**Ctrl+Enter**) sends.
+- Keep typing while Stem answers. **Enter** queues the message above the box and it goes
+  out when the answer ends; several queued messages go out together. **⌘↵**
+  (**Ctrl+Enter**) hands it to the running answer instead. **Stop** puts queued
+  messages back in the box.
 - **⌘+** (or **⌘=**), **⌘-** and **⌘0** zoom the main window in, out and back to actual
   size; on Windows and Linux use **Ctrl**. Stem remembers the zoom. Quick Chat keeps its
   own size.

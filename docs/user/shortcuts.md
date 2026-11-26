@@ -26,6 +26,7 @@ Everything Stem binds to a key, and a few composer tricks that no keycap adverti
 | **Delete chat** — asks to delete the open chat; press again to confirm | ⌃X | Ctrl+Shift+X |
 | **Settings** — opens Settings in the right-hand panel | ⌘, | Ctrl+, |
 | **Send** — sends the message; Shift+Enter starts a new line instead | ⏎ | Enter |
+| **Send into the running answer** — while an answer is being written, hands your message to it now instead of queueing it for afterwards; the model reads it at its next step | ⌘⏎ | Ctrl+Enter |
 
 ## Tricks
 
@@ -47,6 +48,10 @@ Everything Stem binds to a key, and a few composer tricks that no keycap adverti
   it into Stem and reuse it across chats.
 - **Enter** sends. **Shift+Enter** starts a new line. In mail, **Enter** starts a new
   line and **⌘↵** (**Ctrl+Enter**) sends.
+- Keep typing while Stem answers. **Enter** queues the message above the box and it goes
+  out when the answer ends; several queued messages go out together. **⌘↵**
+  (**Ctrl+Enter**) hands it to the running answer instead. **Stop** puts queued
+  messages back in the box.
 - **⌘+** (or **⌘=**), **⌘-** and **⌘0** zoom the main window in, out and back to actual
   size; on Windows and Linux use **Ctrl**. Stem remembers the zoom. Quick Chat keeps its
   own size.

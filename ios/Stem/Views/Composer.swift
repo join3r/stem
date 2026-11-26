@@ -22,6 +22,10 @@ struct Composer: View {
     /// Send was pressed; return true once the message went out (clears the draft).
     var onSend: (_ text: String, _ attachments: [DraftAttachment]) async -> Bool
     var onStop: (() async -> Void)?
+    /// The server holds messages sent while the reply runs: Send stays on
+    /// beside Stop and queues (onSend), and holding it offers this, which hands
+    /// the message to the running reply instead.
+    var onSteer: ((_ text: String, _ attachments: [DraftAttachment]) async -> Bool)?
     /// Stop and pull the message back for editing.
     var onRetract: (() async -> Void)?
     /// `/note`: answers whether it saved and what to flash.
@@ -58,8 +62,10 @@ struct Composer: View {
 
     private var trimmed: String { draft.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool {
-        !sending && (!trimmed.isEmpty || !draft.attachments.isEmpty) && (!busy || noteMode)
+        !sending && (!trimmed.isEmpty || !draft.attachments.isEmpty) && (!busy || noteMode || onSteer != nil)
     }
+    /// Running, and Send queues behind the reply.
+    private var queueing: Bool { busy && !noteMode && onSteer != nil }
 
     var body: some View {
         Group {
@@ -407,21 +413,11 @@ struct Composer: View {
     private var sendButton: some View {
         Group {
             if busy && !noteMode, onStop != nil {
-                Button { Task { await onStop?() } } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.red, in: Circle())
+                HStack(spacing: 8) {
+                    stopButton
+                    // Typed while it works: Send queues it (hold to steer).
+                    if queueing, canSend || sending { queueSendButton }
                 }
-                .contextMenu {
-                    if onRetract != nil {
-                        Button { Task { await onRetract?() } } label: {
-                            Label("Stop and edit message", systemImage: "arrow.uturn.backward")
-                        }
-                    }
-                }
-                .accessibilityLabel("Stop")
             } else {
                 Button { Task { await submit() } } label: {
                     Group {
@@ -438,7 +434,56 @@ struct Composer: View {
         }
     }
 
-    private func submit() async {
+    private var stopButton: some View {
+        Button { Task { await onStop?() } } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Color.red, in: Circle())
+        }
+        .contextMenu {
+            if onRetract != nil {
+                Button { Task { await onRetract?() } } label: {
+                    Label("Stop and edit message", systemImage: "arrow.uturn.backward")
+                }
+            }
+        }
+        .accessibilityLabel("Stop")
+    }
+
+    /// Send while the reply runs: tap queues it for when the reply ends; hold
+    /// for Steer now, which the model reads at its next tool call.
+    private var queueSendButton: some View {
+        Button { Task { await submit() } } label: {
+            Group {
+                if sending { ProgressView().tint(.white) }
+                else { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)) }
+            }
+            .foregroundStyle(.white)
+            .frame(width: 36, height: 36)
+            .background(Color.accentColor, in: Circle())
+        }
+        .disabled(!canSend)
+        .contextMenu {
+            Button { Task { await submit() } } label: {
+                Label("Send when the reply ends", systemImage: "clock")
+            }
+            Button { Task { await submit(steer: true) } } label: {
+                Label("Steer now", systemImage: "arrow.turn.down.right")
+            }
+            .disabled(!draft.attachments.isEmpty)
+        } preview: {
+            Text(trimmed.isEmpty ? "Attachments" : trimmed)
+                .lineLimit(4)
+                .padding(12)
+                .frame(maxWidth: 280, alignment: .leading)
+        }
+        .accessibilityLabel("Queue message")
+        .accessibilityHint("Sends when the reply ends. Hold to steer it into the reply now.")
+    }
+
+    private func submit(steer: Bool = false) async {
         guard canSend else { return }
         dictation.freeze()
         let text = trimmed
@@ -475,7 +520,10 @@ struct Composer: View {
             draft.text = ""
             draft.attachments = []
         }
-        if await onSend(text, files) {
+        let delivered: Bool
+        if steer, queueing, let onSteer { delivered = await onSteer(text, files) }
+        else { delivered = await onSend(text, files) }
+        if delivered {
             files.forEach { $0.delete() }
             var fresh = Draft()
             fresh.personaId = draft.personaId

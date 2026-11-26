@@ -604,6 +604,14 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
         return [{ ...turn, attachments: await attachmentsForServer(turn.attachments) }];
       }
     },
+    // A message queued while a reply runs is the same send, made later.
+    'chats:enqueue': {
+      before: async ([input]) => {
+        const turn = input as StartTurnInput;
+        if (!turn?.attachments?.length) return;
+        return [{ ...turn, attachments: await attachmentsForServer(turn.attachments) }];
+      }
+    },
     'files:add': {
       before: async ([paths, subdir]) => {
         const list = paths as string[];
@@ -1239,6 +1247,8 @@ export function createServerProxy(deps: ProxyDeps): ServerProxy {
       case 'mcp:changed':
       case 'mcp:status':
       case 'skills:changed':
+      // Both windows have a composer that shows the chat's queued messages.
+      case 'chats:queueChanged':
         deps.sendToMain(channel, payload);
         deps.sendToOverlay(channel, payload);
         return;

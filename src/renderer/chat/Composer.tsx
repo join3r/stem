@@ -29,6 +29,8 @@ import { consumePrefill, consumeSheet, dismissRecorderError, dropPractice, readR
 import { RECORDER_ALPHA_TITLE, RecordSheet } from './RecordSheet';
 import { DictateButton, useDictation } from './dictation';
 import { VoiceButton, type VoiceCall } from './voice';
+import { QueuedMessages, type ComposerQueue } from './QueuedMessages';
+import { IS_MAC } from '../accel';
 
 const MAX_COMPOSER_HEIGHT = 180;
 /** Last `data-squeeze` step of the controls row; see `fitControls`. */
@@ -140,6 +142,9 @@ interface ComposerProps {
   /** The window's voice call (App owns it, so it outlives this composer's
    *  remounts). Absent where voice chat is not offered. */
   voice?: VoiceCall;
+  /** The chat queue: present when the server has one and this chat has a
+   *  thread. Enter while a reply runs then queues; ⌘Enter steers. */
+  queue?: ComposerQueue;
 }
 
 /**
@@ -175,7 +180,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   onDraftChange,
   onNoteSaved,
   onPinNote,
-  voice
+  voice,
+  queue
 }: ComposerProps, ref) {
   const [draft, setDraft] = useState(() => (draftKey ? readDraft(draftKey).text : ''));
   const dictation = useDictation(draft, setDraft);
@@ -201,11 +207,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     if (!running) setStopping(false);
   }, [running]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // The queue text a Stop just put back into the field (see takeQueue), so a
+  // retract's restore can still land ahead of it.
+  const takenRef = useRef<string | null>(null);
+  // Stop takes the chat's queued messages back into the field first: Stop means
+  // "wait", and the server holds them rather than send them after a stop.
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const takeQueue = useCallback(async () => {
+    const q = queueRef.current;
+    if (!q?.items.some((item) => item.state === 'queued')) return;
+    const taken = await q.take().catch(() => []);
+    if (!taken.length) return;
+    const text = taken.map((t) => t.text).filter(Boolean).join('\n\n');
+    const files = taken.flatMap((t) => t.attachments ?? []);
+    if (text) setDraft((cur) => (cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${text}` : text));
+    if (files.length) setAttachments((prev) => [...prev, ...files]);
+    takenRef.current = text;
+    textareaRef.current?.focus();
+  }, []);
   const requestStop = useCallback(() => {
     setStopping(true);
-    onInterrupt();
-  }, [onInterrupt]);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+    void takeQueue().finally(onInterrupt);
+  }, [onInterrupt, takeQueue]);
   const controlsRef = useRef<HTMLDivElement>(null);
 
   // Stem's offline mode is read-only by decision, not by accident: there is no
@@ -248,7 +273,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setDraft(pendingRestore.text);
       setAttachments(pendingRestore.attachments);
       textareaRef.current?.focus();
+    } else if (takenRef.current !== null && draft.trim() === takenRef.current.trim()) {
+      // Only what the Stop took back from the queue is there: the retracted
+      // message goes first, in the order they were sent.
+      setDraft(`${pendingRestore.text}\n\n${draft}`);
+      setAttachments([...pendingRestore.attachments, ...attachments]);
+      textareaRef.current?.focus();
     }
+    takenRef.current = null;
     onRestoreConsumed();
   }, [pendingRestore, draft, attachments, onRestoreConsumed]);
 
@@ -351,7 +383,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return () => window.clearTimeout(t);
   }, [recordError]);
 
-  function submit() {
+  /** Queue the field's message (steer: hand it to the running reply at once). */
+  function enqueueDraft(text: string, steer: boolean) {
+    const q = queue!;
+    const files = attachments;
+    setArmed(false);
+    setLiteral(false);
+    setDraft('');
+    setAttachments([]);
+    if (draftKey) clearDraft(draftKey);
+    takenRef.current = null;
+    q.enqueue(text, files, steer).catch((e: unknown) => {
+      // Not queued: the text goes back rather than vanish.
+      setDraft((cur) => (cur.trim() ? `${text}\n\n${cur}` : text));
+      setAttachments((prev) => [...files, ...prev]);
+      setPinNotice({ ok: false, text: e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : "Couldn't queue that message" });
+    });
+  }
+
+  function submit(opts: { steer?: boolean } = {}) {
     if (offline) return;
     dictation.freeze();
     const text = draft.trim();
@@ -366,6 +416,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (draftKey) clearDraft(draftKey);
         if (onNoteSaved) window.setTimeout(onNoteSaved, NOTE_CONFIRM_MS);
       });
+      return;
+    }
+    // While a reply runs (or messages wait held after a Stop) a message joins
+    // the chat's queue on the server. Commands that act on the chat still wait.
+    const queueing =
+      !!queue &&
+      (running || queue.items.length > 0) &&
+      (literal || (!detectLearnCommand(text) && !detectCompactCommand(text) && text !== '/record' && !detectPinCommand(text)));
+    if (queueing) {
+      if (!text && attachments.length === 0) return;
+      enqueueDraft(text, !!opts.steer && running);
       return;
     }
     if (literal) {
@@ -684,6 +745,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         {showContextMeter && <ContextMeter messages={messages} model={model} />}
       </div>
+      {queue && <QueuedMessages queue={queue} running={running} />}
       <div
         className={`composer-field${dragOver ? ' drag-over' : ''}${noteMode ? ' note-mode' : ''}`}
         onDragOver={(e) => {
@@ -879,7 +941,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                submit();
+                // ⌘⏎ (Ctrl+Enter elsewhere) while a reply runs: steer it in.
+                submit({ steer: IS_MAC ? e.metaKey : e.ctrlKey });
                 return;
               }
               if (e.key !== 'Escape') return;
@@ -895,7 +958,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 if (running) {
                   e.preventDefault();
                   setArmed(false);
-                  void onRetractActiveTurn();
+                  void takeQueue().finally(() => void onRetractActiveTurn());
                 }
               } else if (escapeAction === 'twoStage') {
                 if (running && !armed) {
@@ -928,6 +991,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           />
           <DictateButton dictation={dictation} disabled={offline} />
           {voice ? <VoiceButton voice={voice} disabled={offline} /> : null}
+          {running && !noteMode && queue && (draft.trim() || attachments.length > 0) && (
+            <button
+              type="button"
+              className="icon-btn send queue"
+              onClick={() => submit()}
+              disabled={offline}
+              title={`Queue — sent when the reply ends (${glyphsFor('send')}); ${glyphsFor('steer')} sends it into the reply now`}
+              aria-label="Queue message"
+            >
+              <ArrowUp size={16} />
+            </button>
+          )}
           {running && !noteMode ? (
             <button
               type="button"
@@ -945,7 +1020,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <button
               type="button"
               className="icon-btn send"
-              onClick={submit}
+              onClick={() => submit()}
               disabled={offline || (noteMode ? !draft.trim() : !draft.trim() && attachments.length === 0)}
               // Not withKey: Enter is handled by the textarea's own keydown, not
               // by the shortcuts provider, so it is the one keycap here that is

@@ -80,6 +80,21 @@ struct StemClient: Sendable {
         _ = try await call(channel, args, as: Empty.self, discardResult: true)
     }
 
+    /// GET /channels: every channel this server registered, so a feature can
+    /// check the server has it (an older one keeps the old behaviour). The
+    /// demo's sample server has none of the newer ones.
+    func channels() async throws -> [String] {
+        if demo != nil { return [] }
+        var req = URLRequest(url: baseURL.appendingPathComponent("channels"))
+        req.setValue("Bearer \(creds.token)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await send(req)
+        guard (200..<300).contains(status),
+              let r = try? JSONDecoder().decode(Envelope<[String]>.self, from: data) else {
+            throw StemError(message: "channels failed (HTTP \(status))", unauthorized: status == 401)
+        }
+        return r.result
+    }
+
     struct UploadResult: Decodable { let handle: String; let name: String; let size: Int? }
 
     /// Stages raw bytes on the server; the handle stands in for a file path

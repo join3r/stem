@@ -488,3 +488,49 @@ describe('chatState reducer', () => {
     ).toBeNull();
   });
 });
+
+describe('a message steered into the running turn (turn/steered)', () => {
+  const delta = (delta: string, offset: number) =>
+    event('item/agentMessage/delta', { threadId: 't1', turnId: 'turn1', itemId: 'turn1', delta, offset });
+  const apply = (state: typeof EMPTY_STATE, e: BackendEventEnvelope) => applyBackendEventToThread(state, e) ?? state;
+
+  it('splits the reply where the model read it, as history does', () => {
+    let s = apply(EMPTY_STATE, delta('Looking it up.', 0));
+    s = apply(s, event('item/started', { threadId: 't1', turnId: 'turn1', item: { type: 'tool', id: 'tool-1', name: 'search' } }));
+    s = apply(s, event('turn/steered', { threadId: 't1', turnId: 'turn1', steerId: 's1', text: 'also check prices' }));
+    // The rest of the reply streams below the steered message.
+    s = apply(s, delta('\n\nPrices too.', 14));
+    s = apply(s, event('item/started', { threadId: 't1', turnId: 'turn1', item: { type: 'tool', id: 'tool-2', name: 'search' } }));
+
+    expect(s.messages.map((m) => [m.role, m.content.trim()])).toEqual([
+      ['assistant', 'Looking it up.'],
+      ['user', 'also check prices'],
+      ['assistant', 'Prices too.']
+    ]);
+    expect(s.messages[1]).toMatchObject({ steered: true });
+    expect(s.messages[0].activity?.map((a) => a.id)).toEqual(['tool-1']);
+    expect(s.messages[2]).toMatchObject({ id: 'assistant-turn1' });
+    expect(s.messages[2].activity?.map((a) => a.id)).toEqual(['tool-2']);
+
+    // The completed item carries the whole turn's text: only the part after the cut shows.
+    s = apply(
+      s,
+      event('item/completed', {
+        threadId: 't1',
+        turnId: 'turn1',
+        item: { type: 'agentMessage', id: 'turn1', text: 'Looking it up.\n\nPrices too. Done.' }
+      })
+    );
+    expect(s.messages[2].content).toBe('Prices too. Done.');
+    expect(s.messages[0].content).toBe('Looking it up.');
+  });
+
+  it('adds the steered message once, even when the event repeats', () => {
+    let s = apply(EMPTY_STATE, delta('Hi', 0));
+    const steered = event('turn/steered', { threadId: 't1', turnId: 'turn1', steerId: 's1', text: 'more' });
+    s = apply(s, steered);
+    s = apply(s, steered);
+    expect(s.messages.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(s.running).toBe(true);
+  });
+});

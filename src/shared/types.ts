@@ -197,6 +197,12 @@ export interface ChatMessage {
    * a live turn (paths for picked files, base64 for pasted images).
    */
   turnAttachments?: TurnAttachment[];
+  /**
+   * User messages only: sent while the previous reply was still running and
+   * handed to that turn (chats:queueSteer), so the model read it mid-run. The
+   * assistant bubble after it is the rest of that same run.
+   */
+  steered?: boolean;
   /** Assistant messages only: which model/effort/speed produced the reply. */
   meta?: MessageMeta;
   /**
@@ -213,6 +219,13 @@ export interface ChatMessage {
   streamOffset?: number;
   /** A saved reply is ahead of the stream; await its authoritative completion. */
   hydratedContent?: boolean;
+  /**
+   * Live only, on the part of a running reply written before a steered message
+   * (turn/steered): where in the turn's whole text that part ends. The reply's
+   * stream carries the turn's text as one piece; the bubble after the steered
+   * message shows only what comes after this offset, as history does.
+   */
+  steerCut?: number;
   /** Assistant messages only: how long the answer took (total + thinking/tools). */
   timing?: TurnTiming;
   /** Assistant messages only: token usage (context fill + cost) for this turn. */
@@ -454,6 +467,52 @@ export interface TurnAttachment {
 export interface TurnOrigin {
   kind: 'interactive' | 'mail' | 'background';
   deviceId?: string;
+}
+
+/**
+ * A chat message sent while the chat's reply was still running (chats:enqueue).
+ * The server holds it and starts it as the next turn when the reply ends — all
+ * queued messages of a chat together, as one turn — unless the user steers it
+ * into the running turn first (chats:queueSteer). Pushed to every client on
+ * `chats:queueChanged` as the thread's whole queue.
+ */
+export interface QueuedChatMessage {
+  id: string;
+  threadId: string;
+  text: string;
+  /** Display shape of the attachments (names/kinds), when it has any. */
+  attachments?: { kind: 'image' | 'file'; name?: string }[];
+  /** epoch ms */
+  createdAt: number;
+  /**
+   * queued: waits for the reply to end. steering: handed to the running turn,
+   * waiting for the model to read it (pi reads a steer at its next tool call;
+   * unread when the turn ends, it goes back to queued and is sent next).
+   */
+  state: 'queued' | 'steering';
+  /** False when it cannot be steered (it has attachments). */
+  canSteer: boolean;
+  /** The device that queued it. */
+  deviceId?: string;
+}
+
+/** `chats:queueChanged` payload: the thread's whole queue, oldest first. */
+export interface ChatQueueChanged {
+  threadId: string;
+  items: QueuedChatMessage[];
+  /**
+   * Set on the change that sent the queue as the chat's next turn: that turn's
+   * id and the message it sends (the queued texts joined). A turn started by
+   * the server has no client to draw its user bubble, so every client draws it
+   * from this; the reply then streams in under `turnId` as usual. If the start
+   * fails the messages come back in a later change, with these ids.
+   */
+  sent?: {
+    turnId: string;
+    text: string;
+    ids: string[];
+    attachments?: QueuedChatMessage['attachments'];
+  };
 }
 
 export interface LiveTurnInfo {
@@ -5417,6 +5476,21 @@ export interface StemApi {
   /** Provider-login progress pushes (auth-url opened, device code, done, …). */
   onAuthEvent(listener: (event: AuthUiEvent) => void): () => void;
   startTurn(input: StartTurnInput): Promise<StartTurnResult>;
+  /**
+   * The chat queue (server/chat-queue.ts): a message sent while the chat's reply
+   * runs. Check `serverChannels()` for 'chats:enqueue' first — an older server
+   * has none of these.
+   */
+  enqueueChatMessage(input: StartTurnInput): Promise<QueuedChatMessage>;
+  listChatQueue(threadId?: string | null): Promise<QueuedChatMessage[]>;
+  updateQueuedMessage(id: string, text: string): Promise<QueuedChatMessage | null>;
+  removeQueuedMessage(id: string): Promise<boolean>;
+  steerQueuedMessage(id: string): Promise<QueuedChatMessage | null>;
+  takeChatQueue(threadId: string): Promise<{ text: string; attachments?: TurnAttachment[] }[]>;
+  sendChatQueue(threadId: string): Promise<void>;
+  onChatQueueChanged(listener: (change: ChatQueueChanged) => void): () => void;
+  /** The channels the connected server answers (listed at connect time). */
+  serverChannels(): Promise<string[]>;
   interruptTurn(turnId: string): Promise<void>;
   newConversation(): Promise<void>;
   onBackendEvent(listener: (event: BackendEventEnvelope) => void): () => void;

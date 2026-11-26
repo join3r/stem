@@ -113,6 +113,9 @@ struct ChatMessage: Codable, Hashable, Identifiable {
     var images: [GeneratedImageRef]?
     var createdAt: String?
     var sendFailed: Bool?
+    /// User messages only: sent while the reply ran and read by the model
+    /// mid-turn (a steer), so the reply around it is one run.
+    var steered: Bool?
 
     // Client-only.
     /// Where this bubble's text starts inside the turn's accumulated reply,
@@ -125,7 +128,7 @@ struct ChatMessage: Codable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, role, content, attachments, turnAttachments, meta, turnId, runtimeTurnId, activity,
-             sources, images, createdAt, sendFailed
+             sources, images, createdAt, sendFailed, steered
     }
 }
 
@@ -157,6 +160,49 @@ struct StartTurnResult: Decodable {
     var handled: Bool?
     var canceled: Bool?
     var assistantMessage: String?
+}
+
+/// A chat message sent while the chat's reply was still running
+/// (`chats:enqueue`). The server holds it and sends every queued message of
+/// the chat as one next turn when the reply ends, unless it is steered into
+/// the running turn first (`chats:queueSteer`).
+struct QueuedChatMessage: Codable, Hashable, Identifiable {
+    struct Attachment: Codable, Hashable { var kind: String; var name: String? }
+    var id: String
+    var threadId: String
+    var text: String
+    var attachments: [Attachment]?
+    /// epoch ms
+    var createdAt: Double
+    /// "queued" waits for the reply to end; "steering" was handed to the
+    /// running turn and waits for the model to read it at its next tool call.
+    var state: String
+    /// False when it can't be steered (it has attachments).
+    var canSteer: Bool
+    var deviceId: String?
+
+    var steering: Bool { state == "steering" }
+}
+
+/// `chats:queueChanged`: the thread's whole queue, oldest first.
+struct ChatQueueChanged: Decodable {
+    /// The queue went out as the chat's next turn (newer servers): its id and
+    /// the joined text, so the user bubble shows before history has it.
+    struct Sent: Decodable {
+        var turnId: String
+        var text: String
+        var ids: [String]
+        var attachments: [QueuedChatMessage.Attachment]?
+    }
+    var threadId: String
+    var items: [QueuedChatMessage]
+    var sent: Sent?
+}
+
+/// One message `chats:queueTake` handed back (Stop puts it in the composer).
+struct QueueTaken: Decodable {
+    var text: String
+    var attachments: [TurnAttachment]?
 }
 
 struct LiveTurnInfo: Codable {

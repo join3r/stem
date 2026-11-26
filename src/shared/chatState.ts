@@ -300,7 +300,52 @@ function stampActivity(messages: ChatMessage[], turnId: string, activities: Acti
   const id = `assistant-${turnId}`;
   const idx = messages.findIndex((m) => m.id === id);
   if (idx === -1) return messages;
-  return messages.map((m, i) => (i === idx ? { ...m, activity: activities } : m));
+  // Rows already shown on the part before a steered message stay there.
+  const earlier = new Set(
+    messages.filter((m) => m.steerCut !== undefined && m.runtimeTurnId === turnId).flatMap((m) => (m.activity ?? []).map((a) => a.id))
+  );
+  const own = earlier.size ? activities.filter((a) => !earlier.has(a.id)) : activities;
+  return messages.map((m, i) => (i === idx ? { ...m, activity: own } : m));
+}
+
+/** Where the live bubble's part of a turn starts after its last steered message (0 if none). */
+function steerCutOf(messages: ChatMessage[], turnId: string): number {
+  let cut = 0;
+  for (const m of messages) if (m.steerCut !== undefined && m.runtimeTurnId === turnId) cut = Math.max(cut, m.steerCut);
+  return cut;
+}
+
+/**
+ * The model read a message steered into its running turn (turn/steered). Like
+ * history, the reply splits there: the text so far stays above as its own
+ * bubble, the steered message follows, and the rest of the reply streams into a
+ * fresh bubble below it.
+ */
+function applySteered(state: ThreadState, p: { turnId?: string; steerId?: string; text?: string }): ThreadState | null {
+  if (!p.turnId || !p.steerId || typeof p.text !== 'string') return null;
+  // The id history gives it on the fake backend; pi's history matches it by text.
+  const userId = `user-${p.steerId}`;
+  if (state.messages.some((m) => m.id === userId)) return null;
+  const liveId = `assistant-${p.turnId}`;
+  const messages = state.messages.map((m) =>
+    m.id === liveId
+      ? {
+          ...m,
+          id: `${liveId}~${p.steerId}`,
+          // The turn's text up to here: where this part's stream began plus
+          // what it shows (a part already after a cut starts at that cut).
+          steerCut: (m.streamOffset ?? steerCutOf(state.messages, p.turnId!)) + m.content.length
+        }
+      : m
+  );
+  messages.push({
+    id: userId,
+    role: 'user',
+    content: p.text,
+    steered: true,
+    createdAt: new Date().toISOString()
+  });
+  return { ...state, messages, streamingId: state.streamingId === liveId ? null : state.streamingId };
 }
 
 export function applyBackendEventToThread(
@@ -425,18 +470,22 @@ export function applyBackendEventToThread(
         return { ...state, activity, activities, messages: stampActivity(messages, p.turnId, activities) };
       }
       const id = `assistant-${p.turnId}`;
-      const text = agentMessageText(p.item);
+      const cut = steerCutOf(state.messages, p.turnId);
+      // After a steered message the bubble shows only the turn's text past it.
+      const whole = agentMessageText(p.item);
+      const text = cut > 0 && whole.length >= cut ? whole.slice(cut).replace(/^\s+/, '') : whole;
       const meta = options.turnMeta?.get(p.turnId);
       const idx = state.messages.findIndex((m) => m.id === id);
+      if (cut > 0 && idx === -1 && !text) return null;
       const messages =
         idx === -1
-          ? [...state.messages, { id, role: 'assistant', content: text, meta, turnId: p.turnId, runtimeTurnId: p.turnId } as ChatMessage]
+          ? [...state.messages, { id, role: 'assistant', content: text, meta, turnId: p.turnId, runtimeTurnId: p.turnId, ...(cut > 0 ? { streamOffset: cut } : {}) } as ChatMessage]
           : state.messages.map((m, i) =>
               i === idx ? {
                 ...m,
                 content: m.hydratedContent && text && m.content.startsWith(text) ? m.content : text || m.content,
                 hydratedContent: !!(m.hydratedContent && text && m.content !== text && m.content.startsWith(text)),
-                streamOffset: 0, meta: m.meta ?? meta
+                streamOffset: cut, meta: m.meta ?? meta
               } : m
             );
       return { ...state, messages: stampActivity(messages, p.turnId, state.activities), streamingId: null };
@@ -505,6 +554,8 @@ export function applyBackendEventToThread(
       };
       return { ...state, messages: state.messages.map((m, i) => (i === idx ? { ...m, usage } : m)) };
     }
+    case 'turn/steered':
+      return applySteered(state, event.params as { turnId?: string; steerId?: string; text?: string });
     case 'turn/completed':
     case 'turn/failed':
     case 'turn/aborted': {
