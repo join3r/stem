@@ -249,7 +249,20 @@ say "Ship ${PLAN[*]} from $(short "$HEAD_SHA")"
 MAC_PID=""; IOS_PID=""
 if has mac; then
   say "Start the Mac dmg build (log: $LOG_DIR/dmg.log)"
-  (cd "$D" && npm run dist:mac) >"$LOG_DIR/dmg.log" 2>&1 & MAC_PID=$!
+  # codesign --timestamp asks Apple's timestamp server for every file; when it
+  # does not answer the whole build fails with "A timestamp was expected but
+  # was not found". That is a network blip, so build again (up to 3 times).
+  build_dmg() {
+    local try
+    for try in 1 2 3; do
+      (cd "$D" && npm run dist:mac) >"$LOG_DIR/dmg.log" 2>&1 && return 0
+      grep -qE 'timestamp was expected|timestamp service is not available|The timestamp service' "$LOG_DIR/dmg.log" || return 1
+      cp "$LOG_DIR/dmg.log" "$LOG_DIR/dmg.try$try.log"
+      sleep $((try * 30))
+    done
+    return 1
+  }
+  build_dmg & MAC_PID=$!
 fi
 if has ios; then
   say "Start the TestFlight upload (log: $LOG_DIR/testflight.log)"
