@@ -26,7 +26,7 @@ answer** when two facts disagree, then the facts themselves. **History** and
 - **Learned** — extracted from regular conversations. The normal path.
 - **From Personal Obsidian** — learned from a connected folder when its
   [settings allow it](../connected-folders.md).
-- **On request** — optional direct save with “remember this,” `/note`, or `//`. A note
+- **On request** — optional direct save with `/note` or `//`. A note
   can carry a picture: attach or paste an image while in note mode and the picture is
   kept with the fact. Stem describes what the image shows into the fact's text in the
   background, so a photo of a router label or a menu can be recalled later. The picture

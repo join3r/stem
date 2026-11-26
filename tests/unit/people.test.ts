@@ -6,7 +6,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Person } from '../../src/shared/types';
 import { namesPerson, nameTokenMatches, peopleIn } from '../../src/server/recall/people-match';
-import { addSuggestions, coercePerson, deletePerson, listPeople, peopleSnapshot, savePerson } from '../../src/server/workspace/people';
+import { addSuggestions, coercePerson, deletePerson, listPeople, patchPerson, peopleSnapshot, savePerson } from '../../src/server/workspace/people';
 import { peopleStorePath } from '../../src/server/workspace/paths';
 import { peopleForTurn, personFacts } from '../../src/server/recall/people-context';
 import { setPeopleContactsSource, suggestPeople } from '../../src/server/recall/people-suggest';
@@ -119,6 +119,31 @@ describe('store', () => {
     expect(jana.status).toBe('suggested');
     await deletePerson(jana.id);
     expect(await addSuggestions([{ name: 'Jana', aliases: [], relation: 'client', stemAddress: '', reason: 'r' }])).toBe(0);
+  });
+});
+
+describe('save_person patch', () => {
+  it('creates a card, then adds to it without dropping what the user wrote', async () => {
+    const first = await patchPerson({ name: 'Jana', relation: 'tenant', handles: ['Phone: +421 900 000 000'] });
+    expect(first.created).toBe(true);
+    await savePerson({ ...first.person, notes: 'Pays on the 5th.' });
+    const second = await patchPerson({ name: 'jána', handles: ['Phone: +421 900 000 000', 'Discord: @jana'], addNote: 'Has a cat.' });
+    expect(second.created).toBe(false);
+    expect(second.person).toMatchObject({
+      name: 'Jana',
+      relation: 'tenant',
+      handles: ['Phone: +421 900 000 000', 'Discord: @jana'],
+      notes: 'Pays on the 5th.\nHas a cat.'
+    });
+    expect(peopleSnapshot()).toHaveLength(1);
+  });
+
+  it('finds a person by alias and accepts a suggestion it lands on', async () => {
+    await addSuggestions([{ name: 'Peter Novák', aliases: ['Peťo'], relation: '', stemAddress: '', reason: 'named in facts' }]);
+    const { person, created } = await patchPerson({ name: 'Peťo', relation: 'accountant' });
+    expect(created).toBe(false);
+    expect(person).toMatchObject({ name: 'Peter Novák', relation: 'accountant', status: 'active' });
+    expect(person.reason).toBeUndefined();
   });
 });
 

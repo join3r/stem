@@ -74,6 +74,7 @@ import { autoTitle, nameThread, nameThreadIfDue as nameIfDue, type SubjectDeps }
 import { noteRename } from '../workspace/inbox';
 import { getChatFormat, isChatPrivate, markTurnTainted, setChatFormat, setChatPrivate, setNaming, taintedTurns } from '../workspace/chats';
 import { captureMemoryFromUserInput, isRecallEnabled } from '../workspace/memory';
+import { patchPerson } from '../workspace/people';
 import { buildRecallContext, RECALL_RULES, type RecallTimings } from '../recall/inject';
 import { memoryTopicsContext } from '../recall/fact-groups';
 import { newWorkerTimings, withWorkerTimings } from '../recall/worker-timings';
@@ -200,6 +201,7 @@ import {
   IMAGE_REF_BRIDGE_TITLE,
   BROWSER_BRIDGE_TITLE,
   CHAT_BRIDGE_TITLE,
+  PEOPLE_BRIDGE_TITLE,
   COMPUTER_BRIDGE_TITLE,
   HARNESS_BRIDGE_TITLE,
   INSTRUCTIONS_APPROVAL_TITLE,
@@ -3830,6 +3832,68 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   }
 
   /**
+   * Handle save_person (sentinel PEOPLE_BRIDGE_TITLE): add to or create a card
+   * in People. Only in a live chat that sees memory: a mail delivery or a
+   * scheduled run has nobody asking for it, and a private chat or memory-off
+   * persona keeps away from the user's memory. Never emails: an address on a
+   * card makes mail from it carry the card and the person's facts, so an
+   * address planted by text the model read would leak them.
+   */
+  private handlePeopleBridgeRequest(worker: PiWorker, id: string, payload: string | undefined): void {
+    const requestProcess = worker.proc;
+    const respond = (value: unknown): void => {
+      if (worker.proc !== requestProcess) return;
+      requestProcess?.send({ type: 'extension_ui_response', id, value: JSON.stringify(value) });
+    };
+    const turn = worker.currentTurn;
+    void (async () => {
+      try {
+        if (!turn || turn.isMail || turn.isScheduled || turn.external) {
+          return respond({
+            ok: false,
+            error: 'People can only be changed in a live chat, when the user asks. Do not retry; tell the user what to add in Personas & people → People.'
+          });
+        }
+        if (turn.memoryTainted) {
+          return respond({
+            ok: false,
+            error: 'This turn read content the user keeps out of memory, so People cannot be changed in it. Do not retry; tell the user what to add in Personas & people → People.'
+          });
+        }
+        if (turn.noRecall || !isRecallEnabled()) {
+          return respond({
+            ok: false,
+            error: "This chat works without the user's memory, so People cannot be changed from it. Do not retry; tell the user what to add in Personas & people → People."
+          });
+        }
+        const req = JSON.parse(payload ?? '{}') as Record<string, unknown>;
+        const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+        const { person, created } = await patchPerson({
+          name: typeof req.name === 'string' ? req.name : '',
+          relation: typeof req.relation === 'string' ? req.relation : undefined,
+          aliases: list(req.aliases),
+          handles: list(req.handles),
+          addNote: typeof req.note === 'string' ? req.note : undefined
+        });
+        const card = [
+          `Name: ${person.name}`,
+          person.aliases.length ? `Also called: ${person.aliases.join(', ')}` : '',
+          person.relation ? `Who they are to the user: ${person.relation}` : '',
+          person.emails.length ? `Email: ${person.emails.join(', ')}` : '',
+          person.handles.length ? `Other ways to reach them:\n${person.handles.join('\n')}` : '',
+          person.notes ? `Notes:\n${person.notes}` : ''
+        ].filter(Boolean).join('\n');
+        respond({
+          ok: true,
+          text: `${created ? 'Added' : 'Updated'} ${person.name} in People (Personas & people → People). The card now reads:\n${card}`
+        });
+      } catch (e) {
+        respond({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+  }
+
+  /**
    * Handle the manage_skill tool's ctx.ui.input round-trip (sentinel
    * SKILL_BRIDGE_TITLE). Everything the write needs — the validator, the mode, the
    * card — is main-process state the bridge extension cannot reach, so the whole
@@ -4455,6 +4519,10 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       // extracted here, where pdf.js lives.
       if (ev.method === 'input' && ev.title === CHAT_BRIDGE_TITLE) {
         this.handleChatBridgeRequest(worker, id, ev.placeholder as string | undefined);
+        return;
+      }
+      if (ev.method === 'input' && ev.title === PEOPLE_BRIDGE_TITLE) {
+        this.handlePeopleBridgeRequest(worker, id, ev.placeholder as string | undefined);
         return;
       }
       if (ev.method === 'input' && ev.title === FILE_BRIDGE_TITLE) {

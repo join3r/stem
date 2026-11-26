@@ -144,6 +144,13 @@ export const FILE_BRIDGE_TITLE = 'stem-file-bridge';
  */
 export const CHAT_BRIDGE_TITLE = 'stem-chat-bridge';
 
+/**
+ * save_person (`input`): `{ name, relation?, aliases?, emails?, handles?, note? }`
+ * rides in `placeholder`. PiRuntime merges it into the People card (see
+ * workspace/people.ts patchPerson), only in a live chat with memory.
+ */
+export const PEOPLE_BRIDGE_TITLE = 'stem-people-bridge';
+
 // ---- gate files (basenames under the pi home, mtime-polled by the bridge) ----
 
 /**

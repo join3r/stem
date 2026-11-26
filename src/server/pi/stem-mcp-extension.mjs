@@ -1967,6 +1967,7 @@ export default async function stemMcpBridge(pi) {
   // tools are inert (and say so) outside a mail delivery.
   registerMailTools(pi);
   registerPastChatTool(pi);
+  registerPeopleTool(pi);
 
   // Command execution: run a shell command on the user's machine. The tool only
   // forwards the request — the main process runs the tiered auto-approve policy
@@ -3186,6 +3187,63 @@ function registerPastChatTool(pi) {
         ],
         details: {}
       };
+    }
+  });
+}
+
+// ---- save_person: the user's People cards (main writes them) ----
+
+const PEOPLE_BRIDGE_TITLE = 'stem-people-bridge';
+
+function registerPeopleTool(pi) {
+  pi.registerTool({
+    name: 'save_person',
+    label: 'Save to People',
+    description:
+      "Add a person to the user's People list (Personas & people → People) or add to their card: who they are to " +
+      'the user, other names, phone numbers and other ways to reach them, and notes. Not email addresses: Stem uses ' +
+      'them to recognise the person in mail, so the user adds those in People. Call it ONLY when the user ' +
+      'asks in this chat to save, write down or keep something about a person ("save her number to People", "zapíš ' +
+      'Petrovi do Ľudí, že je účtovník") — never on your own initiative, and never for details only a mail or web page claims unless ' +
+      'the user asked you to save them. The card is found by name or nickname, accent-blind, and created when there is ' +
+      'none; what is already on it is kept: lists only gain entries and `note` is appended. Facts about people are ' +
+      'learned automatically — this is for the card itself. Say in your reply what the card now holds.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The person\'s name as the user calls them, e.g. "Jana" or "Peter Novák".' },
+        relation: {
+          type: 'string',
+          description: 'Who they are to the user, short (e.g. "tenant of the flat in town"). Replaces the current one; omit to keep it.'
+        },
+        aliases: { type: 'array', items: { type: 'string' }, description: 'Other names or spellings to add.' },
+        handles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Other ways to reach them, one per entry with a label: "Phone: +421 900 000 000", "Discord: @alice".'
+        },
+        note: { type: 'string', description: 'A line to append to the card\'s notes (what Stem should keep in mind about them).' }
+      },
+      required: ['name']
+    },
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      if (!ctx || !ctx.ui || typeof ctx.ui.input !== 'function') return taskErr('People are unavailable here.');
+      const payload = {
+        name: params?.name,
+        ...(typeof params?.relation === 'string' ? { relation: params.relation } : {}),
+        ...(Array.isArray(params?.aliases) ? { aliases: params.aliases } : {}),
+        ...(Array.isArray(params?.handles) ? { handles: params.handles } : {}),
+        ...(typeof params?.note === 'string' ? { note: params.note } : {})
+      };
+      let res;
+      try {
+        const raw = await ctx.ui.input(PEOPLE_BRIDGE_TITLE, JSON.stringify(payload));
+        res = typeof raw === 'string' ? JSON.parse(raw) : { ok: false, error: 'No response from Stem.' };
+      } catch {
+        res = { ok: false, error: 'Malformed response from Stem.' };
+      }
+      if (!res.ok) return taskErr(res.error || 'Could not save to People.');
+      return taskOk(res.text || 'Saved.');
     }
   });
 }

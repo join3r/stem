@@ -63,6 +63,14 @@ a card with **Who they are to you**, **Also called** (nicknames and other spelli
 **Facts** tab with every fact that names them. **+** (**New person**) adds someone;
 nothing is saved until you press **Save**.
 
+You can also ask in a chat: "save Jana's number to People" or "write down that
+Peter is my accountant". Stem adds to the card (or creates it) and says what the
+card now holds. It adds and never deletes: new names and ways to reach someone
+join the list, and a note goes at the end of **Notes**. It does this only
+when you ask, only in an ordinary chat, never on its own and never from a mail or
+a scheduled run. Email addresses you add yourself: Stem uses them to recognise
+the person in mail.
+
 When a chat or mail names a person on the list, Stem gets their card, your notes
 and the facts about them with that message, even when the message reads nothing
 like those facts ("write Peter how to install the VPN" brings "Peter uses Linux").

@@ -168,6 +168,55 @@ export function savePerson(input: unknown): Promise<Person[]> {
   });
 }
 
+/** What the assistant's save_person tool may change on a card. */
+export interface PersonPatch {
+  name: string;
+  relation?: string;
+  aliases?: string[];
+  handles?: string[];
+  /** Added to the end of the card's notes as a new line. */
+  addNote?: string;
+}
+
+/**
+ * The save_person tool's write, made only when the user asked for it in a live
+ * chat (the runtime gates the turn). The person is found by name or alias,
+ * accent-blind; a suggestion found that way is accepted. Nothing the user wrote
+ * is dropped: lists only gain entries, a note is appended, and the relation
+ * changes only when one is given.
+ */
+export async function patchPerson(patch: PersonPatch): Promise<{ person: Person; created: boolean }> {
+  let result: { person: Person; created: boolean } | null = null;
+  await update((store) => {
+    const name = str(patch.name, MAX.name).replace(/\s+/g, ' ');
+    if (!name) throw new Error('A person needs a name.');
+    const key = foldText(name);
+    const existing =
+      store.people.find((p) => foldText(p.name) === key) ?? store.people.find((p) => p.aliases.some((a) => foldText(a) === key));
+    const note = str(patch.addNote, MAX.notes);
+    const base = existing ?? { name, aliases: [], relation: '', stemAddress: '', emails: [], handles: [], notes: '' };
+    const notes = note && !foldText(base.notes).includes(foldText(note)) ? (base.notes ? `${base.notes}\n${note}` : note) : base.notes;
+    if (notes.length > MAX.notes) throw new Error(`The notes would exceed ${MAX.notes} characters; ask the user what to drop.`);
+    const person = coercePerson({
+      ...base,
+      relation: str(patch.relation, MAX.relation) || base.relation,
+      aliases: [...base.aliases, ...(patch.aliases ?? [])],
+      handles: [...base.handles, ...(patch.handles ?? [])],
+      notes,
+      status: 'active',
+      reason: undefined
+    });
+    if (!person) throw new Error('A person needs a name.');
+    if (existing) {
+      const at = store.people.indexOf(existing);
+      person.createdAt = existing.createdAt;
+      store.people[at] = person;
+    } else store.people.push(person);
+    result = { person, created: !existing };
+  });
+  return result!;
+}
+
 export function deletePerson(id: string): Promise<Person[]> {
   return update((store) => {
     const person = store.people.find((p) => p.id === id);
