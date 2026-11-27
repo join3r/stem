@@ -5,11 +5,24 @@ struct MailListView: View {
     @Environment(AppModel.self) private var app
     @Environment(Session.self) private var session
     @State private var folder: MailFolder = .inbox
-    @State private var composing = false
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack(path: $app.mailPath) {
+        if app.splitLayout {
+            NavigationSplitView(columnVisibility: .constant(.all)) {
+                NavigationStack { list }.splitSidebar()
+            } detail: {
+                SplitDetail(route: app.mailSelection, empty: "No mail open", systemImage: "tray")
+            }
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            NavigationStack(path: $app.mailPath) {
+                list.navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+            }
+        }
+    }
+
+    private var list: some View {
             List {
                 Section {
                     Picker("Folder", selection: $folder) {
@@ -22,13 +35,13 @@ struct MailListView: View {
                     // First mail from someone not yet accepted: out of the Inbox until Accept or Block.
                     Section("Requests") {
                         ForEach(requests) { c in
-                            NavigationLink(value: Route.mail(c.id)) { MailRow(conversation: c) }
+                            RouteLink(route: Route.mail(c.id)) { MailRow(conversation: c) }
                         }
                     }
                 }
                 Section {
                     ForEach(rows) { c in
-                        NavigationLink(value: Route.mail(c.id)) { MailRow(conversation: c) }
+                        RouteLink(route: Route.mail(c.id)) { MailRow(conversation: c) }
                             .swipeActions(edge: .leading) {
                                 let unread = MailSections.isUnread(c, session.mail.mail)
                                 Button { Task { await session.mail.setRead([c.id], unread) } } label: {
@@ -62,25 +75,9 @@ struct MailListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 OfflineToolbarItem()
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { composing = true } label: { Image(systemName: "square.and.pencil") }
-                        .accessibilityLabel("New mail")
-                }
-            }
-            .navigationDestination(for: Route.self) { route in
-                switch route {
-                case .mail(let id): MailConversationView(conversationId: id)
-                case .thread(let id): ThreadView(session: session, threadId: id).id(id)
-                case .newChat(let folderId): ThreadView(session: session, threadId: nil, folderId: folderId)
-                case .folder(let id): ChatFolderView(folderId: id)
-                }
-            }
-            .sheet(isPresented: $composing) {
-                // Sending closes the sheet and stays on the list: nothing working shows.
-                MailComposeView().environment(session)
+                ComposeButtons()
             }
             .task { if !session.mail.loaded { await session.mail.reload() } }
-        }
     }
 
     private var rows: [MailConversation] {
@@ -134,6 +131,7 @@ struct MailRow: View {
 
 struct MailConversationView: View {
     @Environment(Session.self) private var session
+    @Environment(AppModel.self) private var app
     let conversationId: String
     @State private var showAdd = false
     /// The name being typed for the other person (nil: the alert is closed).
@@ -242,6 +240,8 @@ struct MailConversationView: View {
         .navigationTitle(conversation?.subject ?? "Mail")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Beside the list, the list pane carries these.
+            if !app.splitLayout { ComposeButtons() }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if working {
@@ -281,7 +281,7 @@ struct MailConversationView: View {
                 Button(p.name) { Task { await session.mail.addParticipant(conversationId, persona: p.id) } }
             }
         }
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(app.splitLayout ? .automatic : .hidden, for: .tabBar)
         .refreshable { await session.mail.reload() }
         .task {
             if !session.mail.loaded { await session.mail.reload() }
@@ -503,7 +503,8 @@ struct MailReplySheet: View {
             try await session.mail.reply(conversationId, body: text, attachments: uploads)
             dismiss()
             // Sent: back to the list, like email — the answer brings it up again.
-            if app.mailPath.last == .mail(conversationId) { app.mailPath.removeLast() }
+            // Side by side the list is already showing, so the mail stays open.
+            if !app.splitLayout, app.mailPath.last == .mail(conversationId) { app.mailPath.removeLast() }
             return true
         } catch {
             // The sheet stays open with the text kept, so nothing is lost.

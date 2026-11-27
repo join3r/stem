@@ -66,7 +66,9 @@ struct RootView: View {
 struct MainTabs: View {
     @Environment(AppModel.self) private var app
     @Environment(Session.self) private var session
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var switchError: String?
+    @State private var width: CGFloat = 0
 
     var body: some View {
         @Bindable var app = app
@@ -78,6 +80,15 @@ struct MainTabs: View {
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) { SettingsView() }
         }
         .task { await session.refreshShared() }
+        // Unfolded (or an iPad): list and open chat or mail side by side.
+        // Width as well as size class, so an unfolded phone splits even if it
+        // reports itself compact; a folded one (under 500 pt) never does.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: sizeClass == .regular || width >= 600, initial: true) { _, wide in app.splitLayout = wide }
+        .sheet(isPresented: $app.composingMail) {
+            // Sending closes the sheet and stays where it was: nothing working shows.
+            MailComposeView().environment(session)
+        }
         .alert("Pair with another server?", isPresented: Binding(
             get: { app.pendingPairLink != nil }, set: { if !$0 { app.pendingPairLink = nil } })
         ) {

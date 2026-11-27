@@ -3,6 +3,7 @@ import SwiftUI
 /// A chat, or a new one when `threadId` is nil (it becomes a chat on first send).
 struct ThreadView: View {
     @Environment(Session.self) private var session
+    @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
     @State private var store: ThreadStore
     @State private var draft: Draft
@@ -114,13 +115,16 @@ struct ThreadView: View {
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Beside the list, the list pane carries these.
+            if !app.splitLayout { ComposeButtons() }
             if store.isPrivate {
                 ToolbarItem(placement: .topBarTrailing) {
                     Image(systemName: "eye.slash").foregroundStyle(.secondary).accessibilityLabel("Private chat")
                 }
             }
         }
-        .toolbar(.hidden, for: .tabBar)
+        // Side by side the tabs stay, so Mail is a tap away from an open chat.
+        .toolbar(app.splitLayout ? .automatic : .hidden, for: .tabBar)
         .onAppear {
             store.open()
             session.visibleThreadId = store.threadId

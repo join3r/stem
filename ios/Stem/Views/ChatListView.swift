@@ -6,18 +6,35 @@ struct ChatListView: View {
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack(path: $app.chatPath) {
-            ChatFolderList(folderId: nil)
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .thread(let id): ThreadView(session: session, threadId: id).id(id)
-                    case .newChat(let folderId): ThreadView(session: session, threadId: nil, folderId: folderId)
-                    case .folder(let id): ChatFolderView(folderId: id)
-                    case .mail(let id): MailConversationView(conversationId: id)
-                    }
+        if app.splitLayout {
+            NavigationSplitView(columnVisibility: .constant(.all)) {
+                // Folders open inside the list pane; a chat opens beside it.
+                NavigationStack(path: folderPath) {
+                    list.navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 }
-                .task { if !session.chats.loaded { await session.chats.reload() } }
+                .splitSidebar()
+            } detail: {
+                SplitDetail(route: app.chatSelection, empty: "No chat open", systemImage: "bubble.left.and.bubble.right")
+            }
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            NavigationStack(path: $app.chatPath) {
+                list.navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+            }
         }
+    }
+
+    private var list: some View {
+        ChatFolderList(folderId: nil)
+            .task { if !session.chats.loaded { await session.chats.reload() } }
+    }
+
+    /// The list pane's stack in the split layout: the folders in the chat
+    /// path, with the open chat kept at its end for when the phone folds.
+    private var folderPath: Binding<[Route]> {
+        Binding(
+            get: { app.chatPath.filter(\.isFolder) },
+            set: { folders in app.chatPath = folders.filter(\.isFolder) + (app.chatSelection.map { [$0] } ?? []) })
     }
 }
 
@@ -94,10 +111,7 @@ struct ChatFolderList: View {
         .toolbar {
             OfflineToolbarItem()
             ToolbarItem(placement: .topBarTrailing) { menu }
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: Route.newChat(folderId: folderId)) { Image(systemName: "square.and.pencil") }
-                    .accessibilityLabel(folder.map { "New chat in \($0.name)" } ?? "New chat")
-            }
+            ComposeButtons(folderId: folderId)
         }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $name)
@@ -162,7 +176,7 @@ struct ChatFolderList: View {
     private func chatRow(_ chat: ChatSummary) -> some View {
         let unread = chats.isUnread(chat)
         let archived = chats.isArchived(chat)
-        return NavigationLink(value: Route.thread(chat.threadId)) {
+        return RouteLink(route: Route.thread(chat.threadId)) {
             ChatRow(chat: chat, folderName: flat && chat.folderId != folderId ? chats.folder(chat.folderId)?.name : nil)
         }
         .swipeActions(edge: .leading) {

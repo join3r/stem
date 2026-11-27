@@ -14,6 +14,8 @@ enum Route: Hashable {
 }
 
 extension Route {
+    var isFolder: Bool { if case .folder = self { true } else { false } }
+
     /// `stem://chat/<threadId>` / `stem://mail/<conversationId>`, the links
     /// read_past_chat gives the model for earlier chats; nil for anything else.
     static func inAppLink(_ url: URL) -> Route? {
@@ -35,6 +37,11 @@ final class AppModel {
     var tab: AppTab = .chats
     var chatPath: [Route] = []
     var mailPath: [Route] = []
+    /// Wide screen (unfolded phone, iPad): the list and the open chat or mail
+    /// side by side. Set by MainTabs from the horizontal size class.
+    var splitLayout = false
+    /// The New mail sheet, opened from either list.
+    var composingMail = false
     /// A `stem://pair` link opened while the pair screen wasn't up yet.
     var pendingPairLink: (serverUrl: String, code: String)?
     /// The APNs token, kept until a session exists to register it with.
@@ -98,6 +105,30 @@ final class AppModel {
             tab = .chats
             chatPath = [route]
         }
+    }
+
+    /// Split layout: show this chat or mail in the right-hand pane, keeping
+    /// the chat folder the list is in.
+    func select(_ route: Route) {
+        switch route {
+        case .mail: mailPath = [route]
+        case .thread, .newChat: chatPath = chatPath.filter(\.isFolder) + [route]
+        case .folder: chatPath = chatPath.filter(\.isFolder) + [route] + (chatSelection.map { [$0] } ?? [])
+        }
+    }
+
+    /// The chat on the right in the split layout (the stack's top chat page).
+    var chatSelection: Route? { chatPath.last { !$0.isFolder } }
+    var mailSelection: Route? { mailPath.last }
+    /// The chat folder the Chats tab is in (nil: the top level).
+    var chatFolderId: String? {
+        if case .folder(let id) = chatPath.last(where: \.isFolder) { return id }
+        return nil
+    }
+
+    func selected(_ route: Route) -> Bool {
+        if case .mail = route { return mailSelection == route }
+        return chatSelection == route
     }
 
     /// A `stem://pair` link never pairs by itself: anything can open one (a web
