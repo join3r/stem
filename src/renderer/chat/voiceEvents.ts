@@ -36,6 +36,10 @@ export interface VoiceEventsDeps {
   onActivity(activity: VoiceActivity): void;
   /** A non-fatal problem worth showing (an error event, a failed request). */
   onProblem(message: string): void;
+  /** What the user said, as transcribed; grows while it is being transcribed. */
+  onHeard?(text: string): void;
+  /** The passage of Stem's reply being read aloud now (as written in the reply), or null. */
+  onReading?(passage: string | null): void;
   /** Timers, replaceable in tests. */
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -47,6 +51,11 @@ interface RealtimeEvent {
   call_id?: string;
   arguments?: string;
   error?: { message?: string; code?: string };
+  delta?: string;
+  transcript?: string;
+  item_id?: string;
+  response_id?: string;
+  response?: { id?: string };
 }
 
 /** One request's reply on its way to being read aloud. */
@@ -135,6 +144,16 @@ export class VoiceEvents {
   private readings: Reading[] = [];
   private timer: unknown = null;
   private closed = false;
+  /** The passage each passage response reads, by response object, then by response id once created. */
+  private passageOf = new WeakMap<Record<string, unknown>, string>();
+  private passageById = new Map<string, string>();
+  /** Passage responses created but whose audio has not started yet, oldest first. */
+  private unplayed: string[] = [];
+  /** The response whose audio is playing, when it reads a passage. */
+  private playing: string | null = null;
+  /** The transcript of what the user is saying, per conversation item. */
+  private heardItem: string | null = null;
+  private heardText = '';
 
   constructor(private readonly deps: VoiceEventsDeps) {}
 
@@ -154,6 +173,7 @@ export class VoiceEvents {
     switch (event.type) {
       case 'input_audio_buffer.speech_started': {
         this.hearing = true;
+        this.setPlaying(null);
         // Talking over a reply being read stops it (the model already cut
         // its audio); the full text stays in the chat.
         const cur = this.readings[0];
@@ -167,17 +187,49 @@ export class VoiceEvents {
         // The model normally answers the speech; if it does not, carry on.
         this.schedule(AFTER_SPEECH_MS);
         break;
-      case 'output_audio_buffer.started':
+      case 'output_audio_buffer.started': {
         this.speaking = true;
+        // Without an id, the oldest passage not yet heard is the one starting.
+        const id = event.response_id ?? this.unplayed[0] ?? null;
+        this.unplayed = id ? this.unplayed.filter((u) => u !== id) : this.unplayed;
+        this.setPlaying(id && this.passageById.has(id) ? id : null);
         break;
+      }
       case 'output_audio_buffer.stopped':
       case 'output_audio_buffer.cleared':
         this.speaking = false;
+        if (event.type === 'output_audio_buffer.cleared') this.unplayed = [];
+        if (!event.response_id || event.response_id === this.playing) {
+          // Back-to-back passages may play on without a new start event.
+          const next = this.unplayed.shift() ?? null;
+          this.setPlaying(next);
+          if (next) this.speaking = true;
+        }
         break;
-      case 'response.created':
+      case 'response.created': {
         this.responseActive = true;
+        const passage = this.awaiting ? this.passageOf.get(this.awaiting) : undefined;
+        const id = event.response?.id;
+        if (passage !== undefined && id) {
+          this.passageById.set(id, passage);
+          this.unplayed.push(id);
+        }
         this.awaiting = null;
         break;
+      }
+      case 'conversation.item.input_audio_transcription.delta':
+        if (event.item_id !== this.heardItem) {
+          this.heardItem = event.item_id ?? null;
+          this.heardText = '';
+        }
+        this.heardText += event.delta ?? '';
+        this.deps.onHeard?.(this.heardText);
+        return;
+      case 'conversation.item.input_audio_transcription.completed':
+        this.heardItem = event.item_id ?? null;
+        this.heardText = (event.transcript ?? this.heardText).trim();
+        this.deps.onHeard?.(this.heardText);
+        return;
       case 'response.done':
         this.responseActive = false;
         this.next();
@@ -209,7 +261,8 @@ export class VoiceEvents {
     );
   }
 
-  private sendResponse(response: Record<string, unknown>): void {
+  private sendResponse(response: Record<string, unknown>, passage?: string): void {
+    if (passage !== undefined) this.passageOf.set(response, passage);
     this.awaiting = response;
     this.deps.send({ type: 'response.create', response });
   }
@@ -271,7 +324,14 @@ export class VoiceEvents {
     r.passages += 1;
     if (cut) r.dropped = true;
     const last = cut || (r.done && r.read >= r.text.length);
-    this.sendResponse({ instructions: readInstructions(passage.trim(), { first, last, cut }), tool_choice: 'none' });
+    this.sendResponse({ instructions: readInstructions(passage.trim(), { first, last, cut }), tool_choice: 'none' }, passage.trim());
+  }
+
+  private setPlaying(id: string | null): void {
+    if (id === this.playing) return;
+    if (this.playing) this.passageById.delete(this.playing);
+    this.playing = id;
+    this.deps.onReading?.(id ? (this.passageById.get(id) ?? null) : null);
   }
 
   private schedule(ms: number): void {

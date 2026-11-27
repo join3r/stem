@@ -1283,6 +1283,71 @@ button.primary:disabled { opacity: 0.55; cursor: default; }
 .voice.failed { color: var(--danger); }
 @keyframes voice-breathe { 50% { background: color-mix(in srgb, var(--accent) 28%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .voice .spin, .voice.live { animation: none !important; } }
+/* While a call runs the composer field becomes the voice panel (VoicePanel);
+   the input and its buttons come back, as they were, when it ends. */
+.composer-field.voice-on { border: 2px solid var(--accent); border-radius: 14px; padding: var(--sp-6); box-shadow: none; }
+.composer-field.voice-on > :not(.voice-panel) { display: none; }
+.voice-panel { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); text-align: center; }
+.voice-orb {
+  position: relative; width: 64px; height: 64px; border-radius: 50%;
+  display: grid; place-items: center; margin-bottom: var(--sp-2);
+  background: var(--accent); color: var(--accent-ink, #fff);
+}
+.voice-orb::after {
+  content: ""; position: absolute; inset: -8px; border-radius: 50%;
+  border: 2px solid var(--accent); opacity: 0.35;
+}
+.voice-panel.hearing .voice-orb::after, .voice-panel.speaking .voice-orb::after { animation: voice-ring 1.4s ease-out infinite; }
+.voice-panel.connecting .voice-orb, .voice-panel.muted .voice-orb { background: color-mix(in srgb, var(--accent) 35%, var(--field)); }
+.voice-panel.muted .voice-orb::after { opacity: 0; }
+@keyframes voice-ring { 0% { transform: scale(0.9); opacity: 0.6; } 100% { transform: scale(1.35); opacity: 0; } }
+.voice-wave { display: inline-flex; align-items: center; gap: 3px; height: 22px; }
+.voice-wave > span { width: 3px; height: 5px; border-radius: 2px; background: currentColor; }
+.voice-panel.hearing .voice-wave > span, .voice-panel.speaking .voice-wave > span { animation: voice-wave 0.9s ease-in-out infinite; }
+.voice-panel.listening .voice-wave > span { height: 8px; }
+.voice-panel.working .voice-wave > span { width: 5px; height: 5px; border-radius: 50%; animation: voice-wave-dots 1.2s ease-in-out infinite; }
+.voice-wave > span:nth-child(2) { animation-delay: -0.2s; }
+.voice-wave > span:nth-child(3) { animation-delay: -0.45s; }
+.voice-wave > span:nth-child(4) { animation-delay: -0.1s; }
+.voice-wave > span:nth-child(5) { animation-delay: -0.6s; }
+@keyframes voice-wave { 0%, 100% { height: 5px; } 50% { height: 22px; } }
+@keyframes voice-wave-dots { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.voice-panel-title { font-size: var(--fs-14, 14px); font-weight: 600; color: var(--ink); }
+.voice-panel-line { max-width: 52ch; min-height: 1.4em; font-size: var(--fs-13); color: var(--muted); overflow-wrap: anywhere; }
+.voice-panel-line.heard { font-style: italic; }
+.voice-panel-actions { display: flex; gap: var(--sp-4); margin-top: var(--sp-2); }
+.voice-panel-mute, .voice-panel-end {
+  display: inline-flex; align-items: center; gap: var(--sp-2);
+  padding: 5px 12px; border-radius: 999px; font: inherit; font-size: var(--fs-13); cursor: pointer;
+}
+.voice-panel-mute { border: 1px solid var(--line); background: none; color: var(--ink); }
+.voice-panel-mute:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.voice-panel-mute[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.voice-panel-mute:disabled { opacity: 0.5; cursor: default; }
+.voice-panel-end { border: none; background: var(--danger); color: #fff; font-weight: 600; }
+.voice-panel-end:hover { filter: brightness(1.08); }
+.voice-panel-mute:focus-visible, .voice-panel-end:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A call that failed: a notice above the input until dismissed. */
+.voice-failed {
+  display: flex; align-items: center; gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+.voice-failed-icon { flex: none; color: var(--danger); }
+.voice-failed-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.voice-failed-title { font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
+.voice-failed-reason { font-size: var(--fs-12); color: var(--muted); }
+.voice-failed-dismiss {
+  flex: none; display: flex; border: none; background: none; cursor: pointer;
+  color: var(--muted); padding: var(--sp-1); border-radius: var(--radius);
+}
+.voice-failed-dismiss:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+/* The passage being read aloud, and the reply not read yet (voiceHighlight.ts). */
+::highlight(voice-reading) { background-color: color-mix(in srgb, var(--accent) 24%, transparent); }
+::highlight(voice-unread) { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .voice-wave > span, .voice-orb::after { animation: none !important; } .voice-wave > span { height: 12px !important; } }
 
 .icon-btn {
   position: relative;

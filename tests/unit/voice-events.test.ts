@@ -14,12 +14,16 @@ function harness(ask: Ask) {
   const sent: Record<string, unknown>[] = [];
   const activity: VoiceActivity[] = [];
   const problems: string[] = [];
+  const heard: string[] = [];
+  const reading: (string | null)[] = [];
   const timers: (() => void)[] = [];
   const events = new VoiceEvents({
     send: (e) => sent.push(e),
     ask,
     onActivity: (a) => activity.push(a),
     onProblem: (m) => problems.push(m),
+    onHeard: (t) => heard.push(t),
+    onReading: (p) => reading.push(p),
     setTimer: (fn) => timers.push(fn),
     clearTimer: () => timers.splice(0)
   });
@@ -35,7 +39,7 @@ function harness(ask: Ask) {
       .map((e) => String((e.response as { instructions: string }).instructions).split('<<<STEM TEXT>>>\n')[1]?.split('\n<<<END STEM TEXT>>>')[0] ?? '(no passage)');
   const outputs = () =>
     sent.filter((e) => e.type === 'conversation.item.create').map((e) => JSON.parse((e.item as { output: string }).output));
-  return { events, sent, activity, problems, timers, emit, answerResponse, passages, outputs };
+  return { events, sent, activity, problems, heard, reading, timers, emit, answerResponse, passages, outputs };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -240,5 +244,72 @@ describe('voice events', () => {
     h.emit({ type: 'error', error: { code: 'conversation_already_has_active_response', message: 'busy' } });
     h.emit({ type: 'error', error: { message: 'bad thing' } });
     expect(h.problems).toEqual(['bad thing']);
+  });
+
+  it('reports what the user said as it is transcribed', () => {
+    const h = harness(async () => '');
+    h.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'i1', delta: 'What is ' });
+    h.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'i1', delta: 'the weather' });
+    h.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'i1', transcript: 'What is the weather? ' });
+    h.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'i2', delta: 'And' });
+    expect(h.heard).toEqual(['What is ', 'What is the weather', 'What is the weather?', 'And']);
+  });
+
+  it('names the passage whose audio is playing, and clears it when the audio ends', async () => {
+    let finish!: (t: string) => void;
+    const h = harness(() => new Promise((res) => (finish = res)));
+    h.emit(call('c1', 'Weather?'));
+    await flush();
+    finish('Saturday is dry. Sunday is wet.');
+    await flush();
+    await flush();
+    expect(h.passages()).toEqual(['Saturday is dry. Sunday is wet.']);
+    h.emit({ type: 'response.created', response: { id: 'r1' } });
+    expect(h.reading).toEqual([]);
+    h.emit({ type: 'output_audio_buffer.started', response_id: 'r1' });
+    expect(h.reading).toEqual(['Saturday is dry. Sunday is wet.']);
+    h.emit({ type: 'response.done' });
+    h.emit({ type: 'output_audio_buffer.stopped', response_id: 'r1' });
+    expect(h.reading).toEqual(['Saturday is dry. Sunday is wet.', null]);
+  });
+
+  it('moves on to the next passage when audio plays on without a new start', async () => {
+    let push!: (t: string) => void;
+    let finish!: (t: string) => void;
+    const h = harness((_r, onText) => {
+      push = onText;
+      return new Promise((res) => (finish = res));
+    });
+    h.emit(call('c1', 'Weather?'));
+    await flush();
+    push('Saturday is dry. ');
+    h.emit({ type: 'response.created', response: { id: 'r1' } });
+    h.emit({ type: 'output_audio_buffer.started', response_id: 'r1' });
+    finish('Saturday is dry. Sunday is wet.');
+    h.emit({ type: 'response.done' });
+    await flush();
+    await flush();
+    h.emit({ type: 'response.created', response: { id: 'r2' } });
+    h.emit({ type: 'output_audio_buffer.stopped', response_id: 'r1' });
+    expect(h.reading).toEqual(['Saturday is dry.', 'Sunday is wet.']);
+  });
+
+  it("does not mark the model's own speech, and drops the mark when the user talks", async () => {
+    let finish!: (t: string) => void;
+    const h = harness(() => new Promise((res) => (finish = res)));
+    h.emit({ type: 'response.created', response: { id: 'own' } });
+    h.emit({ type: 'output_audio_buffer.started', response_id: 'own' });
+    expect(h.reading).toEqual([]);
+    h.emit({ type: 'response.done' });
+    h.emit({ type: 'output_audio_buffer.stopped', response_id: 'own' });
+    h.emit(call('c1', 'Weather?'));
+    await flush();
+    finish('Saturday is dry.');
+    await flush();
+    await flush();
+    h.emit({ type: 'response.created', response: { id: 'r1' } });
+    h.emit({ type: 'output_audio_buffer.started', response_id: 'r1' });
+    h.emit({ type: 'input_audio_buffer.speech_started' });
+    expect(h.reading).toEqual(['Saturday is dry.', null]);
   });
 });

@@ -94,6 +94,7 @@ import { RequestGate } from './requestGate';
 import { dismissTaskAlert, enqueueTaskAlert } from './taskAlerts';
 import { practiceInput } from './chat/recorder-store';
 import { useVoiceCall } from './chat/voice';
+import { useVoiceHighlight } from './chat/voiceHighlight';
 import { waitForTurnReply } from './session/turnReply';
 import { requestManageIntent } from './manage/intents';
 
@@ -1072,6 +1073,7 @@ export default function App() {
     [onSend, core]
   );
   const voice = useVoiceCall(askStem);
+  useVoiceHighlight(voice.reading);
   const voiceLive = voice.phase !== 'idle';
   const stopVoice = voice.stop;
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioLines, Loader2 } from 'lucide-react';
+import { AudioLines, Loader2, Mic, MicOff, PhoneOff, X } from 'lucide-react';
 import { VoiceEvents, type VoiceActivity } from './voiceEvents';
 
 // Voice chat: a WebRTC call to OpenAI's realtime voice model, which answers
@@ -20,9 +20,18 @@ export interface VoiceCall {
   activity: VoiceActivity;
   /** Why the last call ended or failed; cleared by the next start. */
   error: string | null;
+  /** What the user last said, as transcribed ('' before they speak). */
+  heard: string;
+  /** The passage of Stem's reply being read aloud now, as written in the reply. */
+  reading: string | null;
+  /** The microphone is off; the call stays up. */
+  muted: boolean;
+  toggleMute(): void;
   start(): void;
   stop(): void;
   toggle(): void;
+  /** Forget the last error, so its notice goes away. */
+  clearError(): void;
 }
 
 interface Live {
@@ -47,6 +56,9 @@ export function useVoiceCall(ask: (request: string, onText: (text: string) => vo
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [activity, setActivity] = useState<VoiceActivity>('listening');
   const [error, setError] = useState<string | null>(null);
+  const [heard, setHeard] = useState('');
+  const [reading, setReading] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
   const live = useRef<Live | null>(null);
   const askRef = useRef(ask);
   askRef.current = ask;
@@ -63,6 +75,9 @@ export function useVoiceCall(ask: (request: string, onText: (text: string) => vo
     }
     setPhase('idle');
     setActivity('listening');
+    setHeard('');
+    setReading(null);
+    setMuted(false);
     setError(reason);
   }, []);
 
@@ -109,6 +124,12 @@ export function useVoiceCall(ask: (request: string, onText: (text: string) => vo
           },
           onProblem: (message) => {
             if (stillMine()) setError(message);
+          },
+          onHeard: (text) => {
+            if (stillMine()) setHeard(text);
+          },
+          onReading: (passage) => {
+            if (stillMine()) setReading(passage);
           }
         });
         cur.events = events;
@@ -138,9 +159,18 @@ export function useVoiceCall(ask: (request: string, onText: (text: string) => vo
   const stop = useCallback(() => end(null), [end]);
   const toggle = useCallback(() => (live.current ? stop() : start()), [start, stop]);
 
+  const clearError = useCallback(() => setError(null), []);
+  const toggleMute = useCallback(() => {
+    const cur = live.current;
+    if (!cur?.mic) return;
+    const next = cur.mic.getAudioTracks().some((t) => t.enabled);
+    cur.mic.getAudioTracks().forEach((t) => (t.enabled = !next));
+    setMuted(next);
+  }, []);
+
   useEffect(() => () => end(null), [end]);
 
-  return { available: CAN_CALL, phase, activity, error, start, stop, toggle };
+  return { available: CAN_CALL, phase, activity, error, heard, reading, muted, start, stop, toggle, toggleMute, clearError };
 }
 
 const ACTIVITY_LABEL: Record<VoiceActivity, string> = {
@@ -175,5 +205,83 @@ export function VoiceButton({ voice, disabled }: { voice: VoiceCall; disabled?: 
     >
       {voice.phase === 'connecting' ? <Loader2 size={17} className="spin" /> : <AudioLines size={17} />}
     </button>
+  );
+}
+
+/** The panel's second line: what Stem heard, or what the call is doing. */
+function panelLine(voice: VoiceCall): string {
+  if (voice.phase === 'connecting') return 'Starting the microphone and the call.';
+  if (voice.error) return voice.error;
+  if (voice.muted) return 'Your microphone is off. Unmute to talk.';
+  const quoted = voice.heard ? `“${voice.heard}”` : '';
+  switch (voice.activity) {
+    case 'hearing':
+      return quoted || '…';
+    case 'working':
+      return quoted || 'Stem is writing the reply.';
+    case 'speaking':
+      return voice.reading ? 'Reading Stem’s reply as it arrives. Talk over it to interrupt.' : 'Talk over it to interrupt.';
+    default:
+      return quoted || 'Say something. Stem answers out loud, and what you ask lands in this chat.';
+  }
+}
+
+/** While a call runs it takes the composer's place: who is talking, what
+ *  Stem heard, Mute and End. After a failed call it says why. */
+export function VoicePanel({ voice }: { voice: VoiceCall }) {
+  if (!voice.available) return null;
+  if (voice.phase === 'idle') {
+    if (!voice.error) return null;
+    return (
+      <div className="voice-failed" role="alert">
+        <AudioLines size={16} className="voice-failed-icon" aria-hidden="true" />
+        <div className="voice-failed-text">
+          <span className="voice-failed-title">Voice chat ended</span>
+          <span className="voice-failed-reason">{voice.error}</span>
+        </div>
+        <button type="button" className="voice-failed-dismiss" title="Dismiss" aria-label="Dismiss" onClick={voice.clearError}>
+          <X size={14} />
+        </button>
+      </div>
+    );
+  }
+  const connecting = voice.phase === 'connecting';
+  const state = connecting ? 'connecting' : voice.muted ? 'muted' : voice.activity;
+  const line = panelLine(voice);
+  return (
+    <div className={`voice-panel ${state}`} role="group" aria-label="Voice chat">
+      <div className="voice-orb" aria-hidden="true">
+        {connecting ? (
+          <Loader2 size={22} className="spin" />
+        ) : voice.muted ? (
+          <MicOff size={22} />
+        ) : (
+          <span className="voice-wave">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <span key={i} />
+            ))}
+          </span>
+        )}
+      </div>
+      <span className="voice-panel-title" role="status" aria-live="polite">
+        {connecting ? 'Connecting…' : voice.muted ? 'Muted' : ACTIVITY_LABEL[voice.activity]}
+      </span>
+      <span className={`voice-panel-line${line.startsWith('“') ? ' heard' : ''}`}>{line}</span>
+      <div className="voice-panel-actions">
+        <button
+          type="button"
+          className="voice-panel-mute"
+          aria-pressed={voice.muted}
+          disabled={connecting}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={voice.toggleMute}
+        >
+          {voice.muted ? <Mic size={14} /> : <MicOff size={14} />} {voice.muted ? 'Unmute' : 'Mute'}
+        </button>
+        <button type="button" className="voice-panel-end" onMouseDown={(e) => e.preventDefault()} onClick={voice.stop}>
+          <PhoneOff size={14} /> End voice chat
+        </button>
+      </div>
+    </div>
   );
 }

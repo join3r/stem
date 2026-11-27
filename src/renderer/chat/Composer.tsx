@@ -28,7 +28,7 @@ import { dismissCompactNotice, readCompact, startCompact, subscribeCompact } fro
 import { consumePrefill, consumeSheet, dismissRecorderError, dropPractice, readRecorder, subscribeRecorder } from './recorder-store';
 import { RECORDER_ALPHA_TITLE, RecordSheet } from './RecordSheet';
 import { DictateButton, useDictation } from './dictation';
-import { VoiceButton, type VoiceCall } from './voice';
+import { VoiceButton, VoicePanel, type VoiceCall } from './voice';
 import { QueuedMessages, type ComposerQueue } from './QueuedMessages';
 import { IS_MAC } from '../accel';
 
@@ -747,7 +747,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       </div>
       {queue && <QueuedMessages queue={queue} running={running} />}
       <div
-        className={`composer-field${dragOver ? ' drag-over' : ''}${noteMode ? ' note-mode' : ''}`}
+        className={`composer-field${dragOver ? ' drag-over' : ''}${noteMode ? ' note-mode' : ''}${voice && voice.phase !== 'idle' ? ' voice-on' : ''}`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -879,6 +879,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ))}
           </div>
         )}
+        {voice ? <VoicePanel voice={voice} /> : null}
         <div className="composer-row">
           <button
             type="button"

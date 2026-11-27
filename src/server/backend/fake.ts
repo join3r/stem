@@ -242,7 +242,14 @@ export class FakeBackend extends EventEmitter implements ChatBackend {
       workspaceRoot: this.options.workspaceRoot
     };
     return this.authed
-      ? { ...base, ok: true, authenticated: true }
+      ? {
+          ...base,
+          ok: true,
+          authenticated: true,
+          // A spec can claim sign-ins the fake has, for UI that only shows
+          // with one (the voice-chat button needs openai-codex).
+          ...(process.env.STEM_E2E_PROVIDERS ? { providers: process.env.STEM_E2E_PROVIDERS.split(',') } : {})
+        }
       : { ...base, ok: false, authenticated: false, providers: [], error: 'Stem is not signed in yet.' };
   }
 
