@@ -6,27 +6,31 @@
 #   mac     Mac dmg: build, quit Stem.app, install, start it again
 #   ios     iOS app to TestFlight
 #
-# The script merges the source branch into the deploy worktree, runs the type
-# check and the unit tests, and then ships only the targets whose part of the
-# tree changed since that target's last deploy.
+# The script ships the committed HEAD of the git worktree it lives in, and
+# builds everything in that worktree. It merges nothing: to deploy a stream,
+# run it from that stream's worktree. It refuses to start when tracked files
+# have uncommitted changes. It runs the type check and the unit tests, and
+# then ships only the targets whose part of the tree changed since that
+# target's last deploy. The VPS checkout is moved to exactly that commit, also
+# when its current commit is not an ancestor.
 #
 # Hosts, paths and keys come from a local file that is not in git:
 #   ${STEM_DEPLOY_ENV:-$HOME/.config/stem/deploy.env}
 # See the CONFIG block below for the names.
 #
 # Usage:
-#   scripts/deploy.sh                 # merge this checkout's stream, test, ship what changed
+#   scripts/deploy.sh                 # test and ship what changed in this worktree's HEAD
 #   scripts/deploy.sh --dry-run       # show the plan, change nothing
 #   scripts/deploy.sh --only mac,vps  # ship these targets, changed or not
 #   scripts/deploy.sh --skip ios      # never ship these targets
-#   scripts/deploy.sh --source a --source b   # merge more than one branch
 #   scripts/deploy.sh --no-tests
 #
 # The script never asks a question. It ships the plan without a stop, and for
 # the Mac it quits Stem.app (force quits it if necessary), installs the new
 # build and starts it again.
 set -euo pipefail
-case " $* " in *" -h "*|*" --help "*) sed -n '2,28p' "$0"; exit 0 ;; esac
+HELP_END=30
+case " $* " in *" -h "*|*" --help "*) sed -n "2,${HELP_END}p" "$0"; exit 0 ;; esac
 
 # ---------------------------------------------------------------- CONFIG
 ENV_FILE="${STEM_DEPLOY_ENV:-$HOME/.config/stem/deploy.env}"
@@ -34,17 +38,14 @@ if [[ -f "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
   source "$ENV_FILE"
 fi
-: "${DEPLOY_WORKTREE:?set DEPLOY_WORKTREE in $ENV_FILE (the worktree that builds the deploy commit)}"
 : "${VPS_HOST:?set VPS_HOST in $ENV_FILE (for example user@host)}"
 : "${VPS_DIR:=services/stem}"                  # relative to the VPS user's home
 : "${RELAY_HOST:?set RELAY_HOST in $ENV_FILE}"
 : "${RELAY_DIR:=/root/services/stem-relay}"
 : "${RELAY_HEALTH_URL:=}"                      # optional, checked after a relay deploy
-# DEFAULT_SOURCE: optional. Without it the source is the stream branch of the
-# checkout this script runs from: a DevTool task branch "<stream>--<task>"
-# deploys <stream>, any other branch deploys itself.
 : "${MAC_APP:=/Applications/Stem.app}"
 # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH: optional, passed to ios/scripts/testflight.sh
+# DEPLOY_WORKTREE and DEFAULT_SOURCE are no longer read.
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/stem-deploy"
 LOG_DIR="${DEPLOY_LOG_DIR:-$STATE_DIR/logs/$(date +%Y%m%d-%H%M%S)}"
 
@@ -63,37 +64,22 @@ paths_for() {
 }
 
 # ---------------------------------------------------------------- ARGS
-SOURCES=()
 ONLY=""
 SKIP=""
 DRY=0
 TESTS=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --source) SOURCES+=("$2"); shift 2 ;;
+    --source) echo "--source is gone: the script ships the HEAD of the worktree it runs from; run it from the worktree you want to deploy" >&2; exit 2 ;;
     --only) ONLY="$2"; shift 2 ;;
     --skip) SKIP="$2"; shift 2 ;;
     --dry-run|-n) DRY=1; shift ;;
     --no-tests) TESTS=0; shift ;;
     --yes|-y) shift ;;  # no effect: the script never asks
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n "2,${HELP_END}p" "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-if [[ ${#SOURCES[@]} -eq 0 ]]; then
-  if [[ -z "${DEFAULT_SOURCE:-}" ]]; then
-    here=$(git -C "$(dirname "$0")" symbolic-ref -q --short HEAD) ||
-      { echo "cannot tell the stream: $(dirname "$0") is on a detached HEAD; pass --source" >&2; exit 2; }
-    stream=${here%%--*}
-    if [[ "$stream" != "$here" ]] && git -C "$(dirname "$0")" rev-parse -q --verify "refs/heads/$stream" >/dev/null; then
-      DEFAULT_SOURCE=$stream
-    else
-      DEFAULT_SOURCE=$here
-    fi
-  fi
-  SOURCES=("$DEFAULT_SOURCE")
-fi
-LAST_SOURCE=${SOURCES[${#SOURCES[@]}-1]}
 
 in_list() { [[ ",$2," == *",$1,"* ]]; }
 for t in ${ONLY//,/ } ${SKIP//,/ }; do
@@ -101,7 +87,7 @@ for t in ${ONLY//,/ } ${SKIP//,/ }; do
 done
 
 # ---------------------------------------------------------------- HELPERS
-D="$DEPLOY_WORKTREE"
+D=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) || { echo "$(dirname "$0") is not in a git worktree" >&2; exit 2; }
 g() { git -C "$D" "$@"; }
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
@@ -112,6 +98,8 @@ relay() { ssh "${SSH_OPTS[@]}" "$RELAY_HOST" "$@"; }
 state_get() { [[ -f "$STATE_DIR/$1" ]] && cat "$STATE_DIR/$1" || true; }
 state_set() { mkdir -p "$STATE_DIR"; echo "$2" > "$STATE_DIR/$1"; }
 short() { echo "${1:0:8}"; }
+stop_unless_dry() { if [[ $DRY -eq 1 ]]; then note "WARNING (a real run stops here): $1"; else die "$1"; fi; }
+has_commit() { g cat-file -e "$1^{commit}" 2>/dev/null; }
 
 res() { printf -v "RESULT_$1" '%s' "$2"; }
 resget() { local n="RESULT_$1"; echo "${!n:-?}"; }
@@ -119,114 +107,130 @@ base_set() { printf -v "BASE_$1" '%s' "$2"; }
 base_get() { local n="BASE_$1"; echo "${!n}"; }
 mkdir -p "$LOG_DIR"
 
+# node_modules/.package-lock.json is npm's record of what is installed. It
+# matches package-lock.json when every locked package is installed at the
+# locked version (optional packages for other platforms may be missing).
+modules_match_lock() {
+  node -e '
+    const fs = require("fs");
+    const [lockPath, hiddenPath] = process.argv.slice(1);
+    let lock, hidden;
+    try {
+      lock = JSON.parse(fs.readFileSync(lockPath, "utf8")).packages;
+      hidden = JSON.parse(fs.readFileSync(hiddenPath, "utf8")).packages;
+    } catch { process.exit(1); }
+    for (const [k, v] of Object.entries(lock)) {
+      if (!k) continue;
+      const h = hidden[k];
+      if (!h) { if (v.optional) continue; process.exit(1); }
+      if (h.version !== v.version) process.exit(1);
+    }
+    for (const k of Object.keys(hidden)) if (!(k in lock)) process.exit(1);
+  ' "$D/package-lock.json" "$D/node_modules/.package-lock.json"
+}
+
 # ---------------------------------------------------------------- 1. NOW
 say "What runs now"
-[[ -d "$D/.git" || -f "$D/.git" ]] || die "no deploy worktree at $D"
+HEAD_SHA=$(g rev-parse HEAD)
+BRANCH=$(g symbolic-ref -q --short HEAD || echo "detached HEAD")
+note "worktree:        $D"
+note "deploy commit:   $(short "$HEAD_SHA") ($BRANCH) $(g log -1 --format=%s HEAD)"
+if [[ "$BRANCH" == *--* ]]; then
+  note "NOTE: $BRANCH looks like a DevTool task branch; this ships the task's commit, not its stream"
+fi
+LOCAL_DIRTY=$(g status --porcelain --untracked-files=no)
+if [[ -n "$LOCAL_DIRTY" ]]; then
+  msg="$D has uncommitted changes to tracked files; what ships must be a commit:
+$LOCAL_DIRTY"
+  stop_unless_dry "$msg"
+fi
 V=$(vps "cd $VPS_DIR && git rev-parse HEAD") || die "cannot read the VPS checkout"
 VPS_DIRTY=$(vps "cd $VPS_DIR && git status --porcelain --untracked-files=no")
 [[ -z "$VPS_DIRTY" ]] || die "the VPS checkout has modified files (an earlier deploy stopped half way):
 $VPS_DIRTY"
-g cat-file -e "$V^{commit}" 2>/dev/null || die "VPS commit $(short "$V") is not in the local repo"
-[[ -z "$(g status --porcelain --untracked-files=no)" ]] || die "the deploy worktree $D has local changes"
-PREV=$(g rev-parse HEAD)
 note "VPS:             $(short "$V")"
-note "deploy worktree: $(short "$PREV")"
-for s in "${SOURCES[@]}"; do
-  g rev-parse -q --verify "$s^{commit}" >/dev/null || die "no branch or commit '$s'$([[ $s == "${DEFAULT_SOURCE:-}" ]] && echo " (DEFAULT_SOURCE in $ENV_FILE; remove it to deploy this checkout's stream)")"
-  note "source $s:   $(short "$(g rev-parse "$s")")"
-done
+if has_commit "$V"; then
+  g merge-base --is-ancestor "$V" "$HEAD_SHA" ||
+    note "VPS commit is not an ancestor of the deploy commit; the VPS checkout will be moved to it anyway"
+else
+  note "VPS commit $(short "$V") is not in the local repo; vps ships, with a full bundle"
+fi
 
 # Each target ships the diff since its own last deploy. The VPS knows its
 # commit; for the others the script keeps a state file. With no state file,
 # the VPS commit counts as deployed. The script writes that base to the state
 # file before it ships, so a target that fails stays in the plan of the next
-# run (a fallback to the worktree HEAD moved with each run and lost failures).
+# run. The base need not be an ancestor: "git diff base HEAD" is still the
+# change the target gets.
 base_set vps "$V"
 for t in relay viewer mac ios; do
   b=$(state_get "$t")
-  if [[ -n "$b" ]] && g cat-file -e "$b^{commit}" 2>/dev/null; then base_set "$t" "$b"; else base_set "$t" "$V"; fi
+  if [[ -n "$b" ]] && has_commit "$b"; then base_set "$t" "$b"; else base_set "$t" "$V"; fi
 done
 
-# ---------------------------------------------------------------- 2. MERGE
-# In a dry run, plan against the source tips and do not touch the worktree.
-if [[ $DRY -eq 1 ]]; then
-  HEAD_SHA=$(g rev-parse "$LAST_SOURCE")
-  say "Dry run: plan against $LAST_SOURCE ($(short "$HEAD_SHA")), no merge"
-else
-  say "Merge into the deploy worktree"
-  if ! g merge-base --is-ancestor "$V" "$PREV"; then
-    note "deploy worktree does not contain the VPS commit; start from $(short "$V")"
-    g checkout -q --detach "$V"
-  fi
-  for s in "${SOURCES[@]}"; do
-    if g merge-base --is-ancestor "$s" HEAD; then note "$s: already in"; continue; fi
-    if g merge --no-edit -q "$s" >"$LOG_DIR/merge.log" 2>&1; then
-      note "$s: merged"; continue
-    fi
-    # Earlier deploys carry squashed copies of the same work, so most conflicts
-    # are duplicates. Take the source side only for files where our side has
-    # no line that the source does not also have.
-    bad=(_)
-    while IFS= read -r f; do
-      [[ -z "$f" ]] && continue
-      if ours=$(g show "HEAD:$f" 2>/dev/null) && theirs=$(g show "$s:$f" 2>/dev/null) &&
-         [[ -z "$(comm -23 <(sort -u <<<"$ours") <(sort -u <<<"$theirs"))" ]]; then
-        g checkout -q --theirs -- "$f" && g add -- "$f"
-        note "conflict in $f: our side is a copy, took $s"
-      else
-        bad+=("$f")
-      fi
-    done < <(g diff --name-only --diff-filter=U)
-    bad=("${bad[@]:1}")
-    if [[ ${#bad[@]} -gt 0 ]]; then
-      g merge --abort
-      die "merge of $s has real conflicts; resolve them by hand in $D:
-$(printf '  %s\n' "${bad[@]}")"
-    fi
-    g commit -q --no-edit
-    note "$s: merged after duplicate conflicts"
-  done
-  HEAD_SHA=$(g rev-parse HEAD)
-  if [[ ${#SOURCES[@]} -eq 1 ]] && ! g diff --quiet "${SOURCES[0]}" HEAD; then
-    note "WARNING: the deploy commit differs from ${SOURCES[0]}:"
-    g diff --stat "${SOURCES[0]}" HEAD | sed 's/^/     /'
-  fi
-  note "deploy commit: $(short "$HEAD_SHA")"
-fi
-
-# ---------------------------------------------------------------- 3. PLAN
+# ---------------------------------------------------------------- 2. PLAN
 say "Plan"
 PLAN=(_)  # placeholder: bash 3.2 with set -u fails on an empty array
 for t in "${ALL_TARGETS[@]}"; do
   base=$(base_get "$t")
-  # shellcheck disable=SC2046
-  changed=$(g diff --name-only "$base" "$HEAD_SHA" -- $(paths_for "$t") | wc -l | tr -d ' ')
+  if has_commit "$base"; then
+    # shellcheck disable=SC2046
+    changed=$(g diff --name-only "$base" "$HEAD_SHA" -- $(paths_for "$t") | wc -l | tr -d ' ')
+    since="since $(short "$base")"
+  else
+    changed=1; since="(base $(short "$base") is not in the local repo)"
+  fi
   if [[ -n "$SKIP" ]] && in_list "$t" "$SKIP"; then
     note "$t: skip (--skip)"; res "$t" "skipped (--skip)"
   elif [[ -n "$ONLY" ]]; then
-    if in_list "$t" "$ONLY"; then PLAN+=("$t"); note "$t: SHIP (--only, $changed files changed since $(short "$base"))"
+    if in_list "$t" "$ONLY"; then PLAN+=("$t"); note "$t: SHIP (--only, $changed files changed $since)"
     else note "$t: skip (not in --only)"; res "$t" "skipped (not in --only)"; fi
   elif [[ $changed -gt 0 ]]; then
-    PLAN+=("$t"); note "$t: SHIP ($changed files changed since $(short "$base"))"
+    PLAN+=("$t"); note "$t: SHIP ($changed files changed $since)"
   else
-    note "$t: skip (no change since $(short "$base"))"; res "$t" "skipped (unchanged)"
+    note "$t: skip (no change $since)"; res "$t" "skipped (unchanged)"
   fi
 done
 PLAN=("${PLAN[@]:1}")
 has() { [[ ${#PLAN[@]} -gt 0 && " ${PLAN[*]} " == *" $1 "* ]]; }
+
+# ---------------------------------------------------------------- 3. NODE_MODULES
+# A DevTool task worktree links its stream's node_modules: use it as is, but
+# only when it was installed from the same lockfile. A real folder gets
+# "npm ci" when it does not match package-lock.json.
+NPM_CI=0
+if [[ ${#PLAN[@]} -gt 0 || $DRY -eq 1 ]]; then
+  say "node_modules"
+  if [[ -L "$D/node_modules" ]]; then
+    link=$(readlink "$D/node_modules")
+    [[ "$link" == /* ]] || link="$D/$link"
+    owner=$(dirname "$link")
+    note "symlink to $link"
+    if ! cmp -s "$D/package-lock.json" "$owner/package-lock.json"; then
+      msg="$D/node_modules is a symlink into $owner, whose package-lock.json differs from this worktree's; install this worktree's own node_modules (rm the link, npm ci) or deploy from $owner"
+      stop_unless_dry "$msg"
+    else
+      note "its worktree has the same package-lock.json; use it as is"
+    fi
+  elif [[ -d "$D/node_modules" ]] && modules_match_lock; then
+    note "matches package-lock.json"
+  else
+    NPM_CI=1
+    note "missing or does not match package-lock.json: npm ci$([[ $DRY -eq 1 ]] && echo " (in a real run)")"
+  fi
+fi
 
 if [[ $DRY -eq 1 ]]; then echo; echo "Dry run: nothing changed."; exit 0; fi
 for t in relay viewer mac ios; do
   [[ -n "$(state_get "$t")" ]] || state_set "$t" "$(base_get "$t")"
 done
 if [[ ${#PLAN[@]} -eq 0 ]]; then
-  echo; echo "Nothing to ship. Deploy commit $(short "$HEAD_SHA") stays in $D."; exit 0
+  echo; echo "Nothing to ship from $(short "$HEAD_SHA")."; exit 0
 fi
 
 # ---------------------------------------------------------------- 4. CHECK
-if [[ -n "$(g diff --name-only "$PREV" HEAD -- package-lock.json)" ]]; then
-  say "package-lock.json changed: npm ci in the deploy worktree"
-  [[ -L "$D/node_modules" ]] && die "$D/node_modules is a symlink; install there by hand"
+if [[ $NPM_CI -eq 1 ]]; then
+  say "npm ci in $D"
   (cd "$D" && npm ci --no-audit --no-fund) >"$LOG_DIR/npm-ci.log" 2>&1 || die "npm ci failed, see $LOG_DIR/npm-ci.log"
 fi
 
@@ -273,17 +277,29 @@ fi
 # ---------------------------------------------------------------- 6. VPS
 deploy_vps() {
   say "VPS stem-server"
-  local bundle="$LOG_DIR/deploy.bundle"
-  # A bundle needs a ref: "V..<sha>" gives "Refusing to create empty bundle".
-  # HEAD of the deploy worktree is the deploy commit.
-  [[ "$(g rev-parse HEAD)" == "$HEAD_SHA" ]] || { res vps "FAILED: deploy worktree HEAD is not $(short "$HEAD_SHA")"; return 1; }
-  g bundle create "$bundle" "$V..HEAD" >"$LOG_DIR/vps-bundle.log" 2>&1 ||
-    { res vps "FAILED: git bundle, see $LOG_DIR/vps-bundle.log"; return 1; }
-  scp -q "${SSH_OPTS[@]}" "$bundle" "$VPS_HOST:/tmp/stem-deploy.bundle" || { res vps "FAILED: scp of the bundle"; return 1; }
-  local got
-  got=$(vps "cd $VPS_DIR && git fetch -q /tmp/stem-deploy.bundle HEAD && git merge --ff-only -q FETCH_HEAD && rm -f /tmp/stem-deploy.bundle && git rev-parse HEAD") || got=""
-  [[ "$got" == "$HEAD_SHA" ]] || { res vps "FAILED: VPS HEAD is $(short "$got")"; return 1; }
-  note "checkout fast-forwarded to $(short "$got")"
+  local bundle="$LOG_DIR/deploy.bundle" got
+  # The deploy commit is HEAD of this worktree; a bundle needs a ref, not a
+  # bare SHA. Stop if someone committed here while the tests ran.
+  [[ "$(g rev-parse HEAD)" == "$HEAD_SHA" ]] || { res vps "FAILED: worktree HEAD moved away from $(short "$HEAD_SHA") during the deploy"; return 1; }
+  if vps "cd $VPS_DIR && git cat-file -e $HEAD_SHA^{commit}" 2>/dev/null; then
+    note "the VPS already has $(short "$HEAD_SHA")"
+  else
+    # Send what the VPS lacks: everything not reachable from its commit, or
+    # the whole history when that commit is unknown here.
+    local range=(HEAD)
+    has_commit "$V" && range=(HEAD "^$V")
+    g bundle create "$bundle" "${range[@]}" >"$LOG_DIR/vps-bundle.log" 2>&1 ||
+      { res vps "FAILED: git bundle, see $LOG_DIR/vps-bundle.log"; return 1; }
+    scp -q "${SSH_OPTS[@]}" "$bundle" "$VPS_HOST:/tmp/stem-deploy.bundle" || { res vps "FAILED: scp of the bundle"; return 1; }
+    vps "cd $VPS_DIR && git fetch -q /tmp/stem-deploy.bundle HEAD && rm -f /tmp/stem-deploy.bundle" >"$LOG_DIR/vps-fetch.log" 2>&1 ||
+      { res vps "FAILED: git fetch of the bundle on the VPS, see $LOG_DIR/vps-fetch.log"; return 1; }
+  fi
+  # Move the checkout to the deploy commit whether or not it descends from the
+  # current one. Keep the branch name if it is on one. checkout (not reset
+  # --hard) refuses to overwrite untracked files.
+  got=$(vps "cd $VPS_DIR && { b=\$(git symbolic-ref -q --short HEAD) && git checkout -q -B \"\$b\" $HEAD_SHA || { [ -z \"\$b\" ] && git checkout -q --detach $HEAD_SHA; }; } && git rev-parse HEAD" 2>"$LOG_DIR/vps-checkout.log") || got=""
+  [[ "$got" == "$HEAD_SHA" ]] || { res vps "FAILED: VPS HEAD is $(short "$got"), see $LOG_DIR/vps-checkout.log"; return 1; }
+  note "checkout moved to $(short "$got")"
   local sha12=${HEAD_SHA:0:12}
   vps "cd $VPS_DIR && STEM_GIT_SHA=$sha12 docker compose build stem" >"$LOG_DIR/vps-build.log" 2>&1 ||
     { res vps "FAILED: docker build, see $LOG_DIR/vps-build.log"; return 1; }
@@ -399,7 +415,7 @@ has mac && run mac install_mac
 has ios && run ios wait_ios
 
 # ---------------------------------------------------------------- 9. REPORT
-say "Result: deploy commit $(short "$HEAD_SHA") (VPS base $(short "$V"))"
+say "Result: deploy commit $(short "$HEAD_SHA") from $D (VPS base $(short "$V"))"
 for t in "${ALL_TARGETS[@]}"; do printf '   %-7s %s\n' "$t" "$(resget "$t")"; done
 note "logs: $LOG_DIR"
 exit $FAIL
