@@ -177,7 +177,11 @@ describe('Stem GTE Memory validation and client', () => {
       'Earlier messages from the user in this conversation:\n- Earlier one\n- Earlier two\n\nCurrent message: What next?'
     );
     expect(client!.factQuery!('Only current', [])).toBe('Only current');
-    expect(await client!.rerank('contextual query', ['fact one', 'fact two'], 2)).toEqual([{ index: 0, score: 2.5 }]);
+    // The worker scores every pair it is sent (a pair is scored alone), sorted.
+    h.fake.rerank.mockResolvedValueOnce([{ index: 1, score: 3 }, { index: 0, score: 2.5 }]);
+    expect(await client!.rerank('contextual query', ['fact one', 'fact two'], 2)).toEqual([
+      { index: 1, score: 3 }, { index: 0, score: 2.5 }
+    ]);
     expect(h.fake.rerank).toHaveBeenCalledExactlyOnceWith('contextual query', ['fact one', 'fact two'], 2);
     expect(await client!.rerank('empty', [], 0)).toEqual([]);
     expect(h.fake.rerank).toHaveBeenCalledOnce();
@@ -467,5 +471,70 @@ describe('GTE managed download lifecycle', () => {
     await flush();
     expect(h.onFailure).not.toHaveBeenCalled();
     expect(h.fake.ensureRerank).not.toHaveBeenCalled();
+  });
+});
+
+describe('Stem GTE Memory remembered pair scores', () => {
+  // A fake worker that scores each pair alone, as embed-worker.ts does: the
+  // score is a function of (query, doc) only, and results come back sorted.
+  function scoringManager() {
+    const h = manager();
+    const score = (q: string, d: string) => (q.length * 7 + d.length * 13 + d.charCodeAt(0)) % 17 - 8;
+    h.fake.rerank.mockImplementation(async (query: string, docs: string[], topN: number) =>
+      docs.map((d, index) => ({ index, score: score(query, d) })).sort((a, b) => b.score - a.score).slice(0, topN));
+    return { h, score };
+  }
+
+  async function readyClient(h: ReturnType<typeof manager>) {
+    const gte = createGteMemory({
+      directory: '/synthetic/offline-gte', manager: h.manager,
+      getSettings: async () => settings(), onFailure: vi.fn(), verify: async () => undefined
+    });
+    gte.start();
+    await flush();
+    const client = await gte.resolve();
+    if (!client) throw new Error('GTE client not ready');
+    return client;
+  }
+
+  it('answers exactly as the worker would, and scores a pair only once', async () => {
+    const { h, score } = scoringManager();
+    const client = await readyClient(h);
+    const docs = ['alpha fact', 'beta', 'gamma longer fact', 'delta', 'beta'];
+    const first = await client.rerank('trip plans', docs, docs.length);
+    const direct = docs.map((d, index) => ({ index, score: score('trip plans', d) })).sort((a, b) => b.score - a.score);
+    expect(first).toEqual(direct);
+    // One worker request, and the duplicate doc went once.
+    expect(h.fake.rerank).toHaveBeenCalledTimes(1);
+    expect(h.fake.rerank.mock.calls[0][1]).toEqual(['alpha fact', 'beta', 'gamma longer fact', 'delta']);
+
+    // The same request again: no worker call, same answer.
+    expect(await client.rerank('trip plans', docs, docs.length)).toEqual(first);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(1);
+
+    // Partly known: only the new pair goes to the worker; topN still applies.
+    const more = ['delta', 'epsilon new', 'alpha fact'];
+    const mixed = await client.rerank('trip plans', more, 2);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(2);
+    expect(h.fake.rerank.mock.calls[1][1]).toEqual(['epsilon new']);
+    expect(mixed).toEqual(more.map((d, index) => ({ index, score: score('trip plans', d) }))
+      .sort((a, b) => b.score - a.score).slice(0, 2));
+  });
+
+  it('shares a pair still being scored instead of asking twice', async () => {
+    const { h } = scoringManager();
+    const client = await readyClient(h);
+    const [a, b] = await Promise.all([client.rerank('q', ['x', 'y'], 2), client.rerank('q', ['y', 'x'], 2)]);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(1);
+    expect(a.map((r) => r.score).sort()).toEqual(b.map((r) => r.score).sort());
+  });
+
+  it('does not remember a failed request', async () => {
+    const { h } = scoringManager();
+    const client = await readyClient(h);
+    h.fake.rerank.mockRejectedValueOnce(new Error('worker crashed'));
+    await expect(client.rerank('q', ['x'], 1)).rejects.toThrow('worker crashed');
+    expect(await client.rerank('q', ['x'], 1)).toHaveLength(1);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(2);
   });
 });

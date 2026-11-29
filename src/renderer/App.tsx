@@ -863,6 +863,21 @@ export default function App() {
     [applyServerList]
   );
 
+  // The composer paused on a draft: let the server run its turn's memory and
+  // skill matching now, so Send does not wait for it. A new chat that will be
+  // private says so, and nothing is computed for it.
+  const onDraftPause = useCallback((text: string) => {
+    const threadId = activeThreadIdRef.current;
+    window.stem
+      .prefetchTurn({
+        text,
+        ...(threadId ? { threadId } : {}),
+        ...(threadId === null && pendingDraftPrivateRef.current ? { private: true } : {})
+      })
+      // quiet: an older server without the channel, or offline — Send just does the work itself.
+      .catch(() => undefined);
+  }, []);
+
   const onSend = useCallback(
     async (
       text: string,
@@ -2289,6 +2304,7 @@ export default function App() {
           onToggleWebSearch={toggleWebSearch}
           reportDraft={previewActive}
           onDraftChange={setPreviewDraft}
+          onDraftPause={onDraftPause}
           pinboard
           queue={chatQueue}
         />

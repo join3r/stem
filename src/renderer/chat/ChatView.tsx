@@ -184,6 +184,8 @@ interface ChatViewProps {
    *  facts it would inject. Off by default; the normal compose path is unaffected. */
   reportDraft?: boolean;
   onDraftChange?: (text: string) => void;
+  /** Composer's onDraftPause. */
+  onDraftPause?: (text: string) => void;
   /** Called after a memory note is saved and its confirmation flash has shown
    *  (Quick Chat collapses the overlay here). */
   onNoteSaved?: () => void;
@@ -442,6 +444,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   onToggleWebSearch,
   reportDraft = false,
   onDraftChange,
+  onDraftPause,
   onNoteSaved,
   pinboard = false,
   voice,
@@ -1063,6 +1066,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
         onToggleWebSearch={onToggleWebSearch}
         reportDraft={reportDraft}
         onDraftChange={onDraftChange}
+        onDraftPause={onDraftPause}
         onNoteSaved={onNoteSaved}
         onPinNote={pinsOn ? pinNote : undefined}
         voice={voice}

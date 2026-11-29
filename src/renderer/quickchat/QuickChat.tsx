@@ -670,6 +670,28 @@ export function QuickChat() {
     }
   }
 
+  // A pause in typing hands the draft to the server so the turn's memory and
+  // skill matching runs before Send (main window: App's onDraftPause). The
+  // compact bar is its own input; once a chat is open the composer does it.
+  const prefetchDraft = useCallback((text: string) => {
+    const id = threadIdRef.current;
+    window.stem
+      .prefetchTurn({ text, ...(id ? { threadId: id } : {}) })
+      // quiet: an older server without the channel, or offline — Send just does the work itself.
+      .catch(() => undefined);
+  }, []);
+  const lastCompactDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (threadId || noteMode) return;
+    const text = input.trim();
+    if (!text || text.startsWith('/') || text === lastCompactDraft.current) return;
+    const timer = window.setTimeout(() => {
+      lastCompactDraft.current = text;
+      prefetchDraft(text);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [input, threadId, noteMode, prefetchDraft]);
+
   function submitCompact() {
     const text = input.trim();
     if (!text) return;
@@ -791,6 +813,7 @@ export function QuickChat() {
             webSearch={searchOn}
             onToggleWebSearch={toggleWebSearch}
             onNoteSaved={() => window.stem.hideQuickChat()}
+            onDraftPause={prefetchDraft}
             queue={chatQueue}
           />
         </div>

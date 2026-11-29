@@ -68,6 +68,7 @@ import type {
   SkillsMode,
   SkillsSettings,
   StartTurnInput,
+  PrefetchTurnInput,
   StemApi,
   TaskNotifyPayload,
   TaskPromptPatch,
@@ -120,6 +121,7 @@ const api: StemApi = {
     return () => ipcRenderer.removeListener('auth:event', handler);
   },
   startTurn: (input: StartTurnInput) => ipcRenderer.invoke('backend:startTurn', input),
+  prefetchTurn: (input: PrefetchTurnInput) => ipcRenderer.invoke('backend:prefetchTurn', input),
   enqueueChatMessage: (input: StartTurnInput) => ipcRenderer.invoke('chats:enqueue', input),
   listChatQueue: (threadId?: string | null) => ipcRenderer.invoke('chats:queueList', threadId ?? null),
   updateQueuedMessage: (id: string, text: string) => ipcRenderer.invoke('chats:queueUpdate', id, text),

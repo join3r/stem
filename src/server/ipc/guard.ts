@@ -75,6 +75,7 @@ const IPC_ARGS: Record<string, ArgSpec[]> = {
   'providers:updateLocal': [a.string, a.object],
   'providers:disconnect': [a.string],
   'backend:startTurn': [a.object],
+  'backend:prefetchTurn': [a.object],
   'backend:interruptTurn': [a.string],
   'backend:createThread': [a.optional(a.nullish(a.string)), a.optional(a.nullish(a.oneOf(['md', 'mdx'])))],
   'skills:setEnabled': [a.string, a.boolean],

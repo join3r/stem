@@ -91,6 +91,10 @@ const CAN_RECORD = typeof navigator !== 'undefined' && /Mac/.test(navigator.plat
 
 /** How long "Pinned to this chat" stays up under the composer. */
 const PIN_NOTICE_MS = 2000;
+// How long the user stops typing before the draft goes to the server for its
+// turn's retrieval to run ahead of Send (onDraftPause). Long enough that a
+// typing burst sends nothing, short enough to beat most "pause, then Enter".
+const DRAFT_PAUSE_MS = 700;
 
 /** Imperative surface so App can push files into the composer (drop overlay). */
 export interface ComposerHandle {
@@ -135,6 +139,8 @@ interface ComposerProps {
    *  Chat, which never remounts mid-draft. */
   draftKey?: string;
   onDraftChange?: (text: string) => void;
+  /** The draft, trimmed as Send trims it, after the user pauses typing. */
+  onDraftPause?: (text: string) => void;
   onNoteSaved?: () => void;
   /** Pin a note to this chat (`/pin <text>`). Absent where there is no board: a
    *  draft, Quick Chat — there the text takes the normal send path. */
@@ -178,6 +184,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   threadId,
   draftKey,
   onDraftChange,
+  onDraftPause,
   onNoteSaved,
   onPinNote,
   voice,
@@ -286,6 +293,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   // `/note` / `//` quick-note capture: saves the draft straight to memory, no turn.
   const { noteMode, flash: noteFlash, enterNoteMode, exitNoteMode, toggleNoteMode, saveNote } = useNoteMode();
+
+  // A pause in typing hands the draft over once per distinct text, so the
+  // server can prepare the turn (memory and skill matching) before Send. Not
+  // for notes, slash commands, or while a reply runs (the chat's history is
+  // about to change, so the work would not match the turn).
+  const lastPausedDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (!onDraftPause || noteMode || running || offline) return;
+    const text = draft.trim();
+    if (!text || text.startsWith('/') || text === lastPausedDraft.current) return;
+    const timer = window.setTimeout(() => {
+      lastPausedDraft.current = text;
+      onDraftPause(text);
+    }, DRAFT_PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft, noteMode, running, offline, onDraftPause]);
 
   // The `/` menu. Only commands this composer can run are offered: `/pin` needs
   // a board, `/learn` a thread. Escape hides it until the draft stops starting

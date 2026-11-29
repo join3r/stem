@@ -139,6 +139,7 @@ import type {
   QuickChatSettings,
   RuntimeStatus,
   StartTurnInput,
+  PrefetchTurnInput,
   StartTurnResult
 } from '../shared/types';
 import type { CallerContext } from './ipc/guard';
@@ -489,6 +490,22 @@ function registerIpc(): void {
     }
   });
 
+  // The composer's draft while the user pauses typing: the turn's retrieval
+  // runs now so Send finds it done (PiRuntime.prefetchTurn). Answers at once;
+  // the work goes on in the background, and nothing about it is reported.
+  registerServer('backend:prefetchTurn', async (_e, input: PrefetchTurnInput) => {
+    if (!runtime?.prefetchTurn) return;
+    if (typeof input?.text !== 'string' || input.text.length > 20_000) return;
+    // quiet: a persona this client may not use gets no prefetch; Send reports the refusal.
+    const persona = input.personaId ? await resolveClientPersona(input.personaId).catch(() => undefined) : null;
+    if (persona === undefined) return;
+    runtime.prefetchTurn({
+      threadId: typeof input.threadId === 'string' ? input.threadId : undefined,
+      text: input.text,
+      private: input.private === true,
+      recall: persona?.recall !== false
+    });
+  });
   registerServer('backend:startTurn', (e, input: StartTurnInput) =>
     startTurnOnce(input.turnId, () => startTurnTracked(e, input))
   );

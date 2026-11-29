@@ -1,4 +1,5 @@
 import type { EmbeddingsClient } from './embeddings';
+import { createResultMemo, memoKey } from './result-memo';
 import type { RerankClient } from './rerank';
 import type { FactRerankStatus } from '../../shared/types';
 import { GTE_MEMORY_ID } from '../../shared/recall-recommended';
@@ -28,7 +29,7 @@ export function setRetrievalClients(clients: {
   factStatus?: () => Promise<FactRerankStatus>;
   retryFactRerank?: () => void;
 }): void {
-  embeddingsClient = clients.embeddings ?? null;
+  embeddingsClient = clients.embeddings ? rememberQueryEmbeddings(clients.embeddings) : null;
   rerankClient = clients.rerank ?? null;
   factRerankResolver = clients.factRerank ?? null;
   factStatusResolver = clients.factStatus ?? null;
@@ -36,6 +37,26 @@ export function setRetrievalClients(clients: {
 }
 
 export function retryFactRerank(): void { factRetry?.(); }
+
+/**
+ * One-text query embeddings, remembered by model and exact text (result-memo.ts),
+ * so a turn reuses the vector its draft already got. Passages and batches pass
+ * straight through: their cost is background work, not a turn's wait.
+ */
+function rememberQueryEmbeddings(inner: EmbeddingsClient): EmbeddingsClient {
+  const vectors = createResultMemo<Float32Array[]>({ max: 200, ttlMs: 10 * 60_000 });
+  return {
+    available: () => inner.available(),
+    modelId: () => inner.modelId(),
+    async embed(...args) {
+      const [texts, kind] = args;
+      if (kind !== 'query' || texts.length !== 1) return inner.embed(...args);
+      const model = await inner.modelId();
+      if (!model) return inner.embed(...args);
+      return vectors.get(memoKey(model, texts[0]), () => inner.embed(...args));
+    }
+  };
+}
 
 export function getEmbeddingsClient(): EmbeddingsClient | null {
   return embeddingsClient;

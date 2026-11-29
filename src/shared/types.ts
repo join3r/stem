@@ -536,6 +536,22 @@ export interface ScheduledRunReport {
   reply?: string;
 }
 
+/**
+ * A draft the server may run a turn's retrieval for ahead of Send
+ * (PiRuntime.prefetchTurn). Only the text decides what is computed; the turn
+ * reuses the results when it is sent with the same text.
+ */
+export interface PrefetchTurnInput {
+  /** The open chat; absent for a new one. */
+  threadId?: string;
+  /** Exactly the text Send would start the turn with. */
+  text: string;
+  /** A new chat that will be private: nothing is computed. */
+  private?: boolean;
+  /** The chat's persona, if it runs as one (its recall setting applies). */
+  personaId?: string;
+}
+
 export interface StartTurnInput {
   /** Server-internal: authenticated submitting device; overwritten at the RPC boundary. */
   originDeviceId?: string;
@@ -5476,6 +5492,8 @@ export interface StemApi {
   /** Provider-login progress pushes (auth-url opened, device code, done, …). */
   onAuthEvent(listener: (event: AuthUiEvent) => void): () => void;
   startTurn(input: StartTurnInput): Promise<StartTurnResult>;
+  /** The composer's draft, sent while the user pauses typing (PrefetchTurnInput). */
+  prefetchTurn(input: PrefetchTurnInput): Promise<void>;
   /**
    * The chat queue (server/chat-queue.ts): a message sent while the chat's reply
    * runs. Check `serverChannels()` for 'chats:enqueue' first — an older server

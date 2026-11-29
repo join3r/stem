@@ -5,7 +5,8 @@ import type { FactRerankStatus, RetrievalSettings } from '../../shared/types';
 import type { EmbedWorkerManager } from './embed-manager';
 import type { FactRerankClient } from './retrieval';
 import type { LocalRerankModelSpec } from './rerank-catalog';
-import { RerankUnavailableError } from './rerank';
+import { RerankUnavailableError, type RerankResult } from './rerank';
+import { createResultMemo, memoKey } from './result-memo';
 import { formatFactQuery } from './fact-query';
 import { GTE_EMBED_MODELS, usesGteMemory } from '../../shared/recall-recommended';
 
@@ -72,6 +73,9 @@ export function createGteMemory(deps: {
   let progressPct: number | undefined;
   let generation = 0;
   let retryWorker = false;
+  // Remembered pair scores (result-memo.ts). Ten minutes covers a draft typed
+  // and sent; 4,000 pairs is about eighty turns' worth.
+  const pairScores = createResultMemo<number>({ max: 4_000, ttlMs: 10 * 60_000 });
   const spec: LocalRerankModelSpec = {
     id: GTE_MEMORY_ID,
     repo: GTE_MEMORY_ID,
@@ -97,9 +101,62 @@ export function createGteMemory(deps: {
     async skillExampleFloor() { return ready() ? GTE_SKILL_EXAMPLE_FLOOR : null; },
     async rerank(query, docs, topN) {
       if (!ready()) throw new RerankUnavailableError('GTE fact model is not ready');
-      return docs.length ? deps.manager.rerank(query, docs, topN) : [];
+      return docs.length ? rerankRemembered(query, docs, topN) : [];
     }
   };
+  // Each pair is scored alone (embed-worker.ts scoreGtePair), so a pair's score
+  // does not depend on the request it came in: pairs a draft already scored
+  // (PiRuntime.prefetchTurn) are reused, the rest go to the worker in one
+  // request, and the result is ordered exactly as the worker orders it.
+  async function rerankRemembered(query: string, docs: string[], topN: number): Promise<RerankResult[]> {
+    const scores: Array<Promise<number>> = [];
+    const missing: string[] = [];
+    const missingKeys: string[] = [];
+    const fresh = new Map<string, Promise<number>>();
+    const waiting: Array<{ slot: number; resolve: (score: number) => void; reject: (error: unknown) => void }> = [];
+    for (const doc of docs) {
+      const key = memoKey(spec.id, query, doc);
+      const known = pairScores.peek(key) ?? fresh.get(key);
+      if (known) {
+        scores.push(known);
+        continue;
+      }
+      const slot = missing.length;
+      missing.push(doc);
+      missingKeys.push(key);
+      // Filled below, once the request for the missing pairs exists.
+      const pending = new Promise<number>((resolve, reject) => {
+        waiting.push({ slot, resolve, reject });
+      });
+      fresh.set(key, pending);
+      scores.push(pending);
+    }
+    if (missing.length) {
+      const request = deps.manager.rerank(query, missing, missing.length);
+      for (let i = 0; i < missingKeys.length; i++) {
+        pairScores.set(missingKeys[i], fresh.get(missingKeys[i])!);
+      }
+      request.then(
+        (results) => {
+          const bySlot = new Map(results.map((r) => [r.index, r.score]));
+          for (const w of waiting) {
+            const score = bySlot.get(w.slot);
+            if (score === undefined) w.reject(new Error('GTE returned no score for a pair'));
+            else w.resolve(score);
+          }
+        },
+        (error: unknown) => {
+          for (const w of waiting) w.reject(error);
+        }
+      );
+    }
+    const values = await Promise.all(scores);
+    // The worker's own order: index order, then a stable sort by score.
+    return values
+      .map((score, index) => ({ index, score }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, topN);
+  }
   function start(): void {
     if (started || disposed) return;
     started = true;

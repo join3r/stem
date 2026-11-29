@@ -385,9 +385,20 @@ export interface TaskBridge {
  *  2. A new backend that lacks a feature in the method surface below should
  *     degrade gracefully (e.g. emit nothing) rather than change these shapes.
  */
+/** What prefetchTurn runs on: the client's draft, with its persona resolved to whether recall applies. */
+export interface DraftPrefetch {
+  threadId?: string;
+  text: string;
+  private?: boolean;
+  /** False when the chat's persona has recall off. */
+  recall?: boolean;
+}
+
 export interface ChatBackend extends EventEmitter {
   // lifecycle / auth
   status(): Promise<RuntimeStatus>;
+  /** Run a turn's retrieval for a draft ahead of Send (pi runtime only). */
+  prefetchTurn?(input: DraftPrefetch): void;
   login(): Promise<RuntimeStatus>;
   restart(): Promise<void>;
   /** Whether a turn is streaming — a config change that needs a respawn waits. */

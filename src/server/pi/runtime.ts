@@ -87,6 +87,8 @@ import { buildFilesContext } from '../files/inject';
 import { buildConnectedFoldersContext } from '../connected-folders/inject';
 import { getPrivateFolderLabels, getPrivateRoots, listConnectedFolders } from '../workspace/connected-folders';
 import { resolveAttachments, saveAttachmentsTo, type PiImageContent } from './attachments';
+import { BuildStageClock, early } from './build-stages';
+import { createResultMemo, memoKey } from '../recall/result-memo';
 import { readPdfText } from './pdf-read';
 import { captureUserImages, captureUserMessage, MAX_DESCRIBED_IMAGES } from '../recall/capture';
 import type { LlmClient } from '../recall/llm';
@@ -97,6 +99,7 @@ import type {
   ChatBackend,
   ComputerBridge,
   ComputerRequest,
+  DraftPrefetch,
   ExecBridge,
   HarnessBridge,
   MailBridge,
@@ -334,6 +337,24 @@ const RECENT_TURNS_KEPT = 3;
  * would silently freeze the feedback signal. A skill never injected returns
  * undefined and ranks exactly neutral.
  */
+/** Largest session file prefetchTurn reads for a draft's history. */
+const DRAFT_HISTORY_MAX_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The query half of buildRecallContext's options. Shared with prefetchTurn, for
+ * the same reason as turnSkillOptions: the draft must ask what the turn asks.
+ */
+function turnRecallQuery(
+  factReranker: Awaited<ReturnType<typeof getFactRerankClient>>,
+  previousUserMessages: string[]
+): { factReranker: Awaited<ReturnType<typeof getFactRerankClient>>; previousUserMessages: string[]; earlierUserMessages: string[] } {
+  return {
+    factReranker,
+    previousUserMessages: factReranker?.factQuery ? previousUserMessages : [],
+    earlierUserMessages: previousUserMessages
+  };
+}
+
 function skillUsageLookup(): (slug: string) => SkillUsageStat | undefined {
   const { skills } = readUsage();
   return (slug) => {
@@ -2160,25 +2181,37 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
    * deadline counts the wait for a slot too; past it the cross-encoder cut
    * stands alone.
    */
+  // The picker's answers by run and exact prompt (recall/result-memo.ts): a
+  // turn whose draft already asked gets that same answer instead of a second
+  // call. Only answers are kept; a timeout or error is asked again.
+  private readonly pickAnswers = createResultMemo<string>({ max: 100, ttlMs: 10 * 60_000 });
+
   private skillPicker(): SkillPicker {
     return completionSkillPicker(
       async (prompt) => {
-        let timer: NodeJS.Timeout | undefined;
-        const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`no answer within ${SKILL_PICK_DEADLINE_MS} ms`)), SKILL_PICK_DEADLINE_MS);
-        });
-        try {
-          const run = await backgroundRunOf('skillPick', () => ({ model: null, effort: null }));
-          return await Promise.race([
-            this.complete(prompt, { ...run, timeoutMs: SKILL_PICK_DEADLINE_MS, priority: true }),
-            deadline
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
+        const run = await backgroundRunOf('skillPick', () => ({ model: null, effort: null }));
+        return this.pickAnswers.get(memoKey(run.model, run.effort, prompt), () => this.askSkillPicker(prompt, run));
       },
       (error) => degrade('skills.pick', 'chose skills with the cross-encoder alone', error)
     );
+  }
+
+  private async askSkillPicker(
+    prompt: string,
+    run: Awaited<ReturnType<typeof backgroundRunOf>>
+  ): Promise<string> {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${SKILL_PICK_DEADLINE_MS} ms`)), SKILL_PICK_DEADLINE_MS);
+    });
+    try {
+      return await Promise.race([
+        this.complete(prompt, { ...run, timeoutMs: SKILL_PICK_DEADLINE_MS, priority: true }),
+        deadline
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -4884,8 +4917,12 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     // how much of that ran beside another run in its process, and the wall time
     // the turn had a request out with none of its own runs going (worker-timings.ts).
     const workerStr = w ? ` worker[run=${w.runMs}ms shared=${w.sharedMs}ms wait=${w.waitMs}ms]` : '';
+    // Where the build's own wall time went (buildMessage's stage marks).
+    const stagesStr = turn.buildStages
+      ? ` stages[${Object.entries(turn.buildStages).map(([k, v]) => `${k}=${v}ms`).join(' ')}]`
+      : '';
     const line =
-      `build=${fmt(breakdown.buildMs)}${recallStr} skills=${fmt(breakdown.skillsMs)}${workerStr} ` +
+      `build=${fmt(breakdown.buildMs)}${recallStr} skills=${fmt(breakdown.skillsMs)}${workerStr}${stagesStr} ` +
       `think=${fmt(breakdown.thinkingMs)} tools=${fmt(breakdown.toolMs)} answer=${fmt(breakdown.answerMs)} ` +
       `send→first=${fmt(breakdown.sendToFirstTokenMs)} ` +
       `first→end=${fmt(breakdown.firstTokenToEndMs)} total=${fmt(breakdown.totalMs)}` +
@@ -5307,6 +5344,120 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   /** Assemble the prompt: prepend recall/files/format context (pi has no per-turn
    * context field). `turn` is the live TurnContext this prompt is for — passed
    * explicitly because, with parallel turns, "the current turn" is per worker. */
+  /**
+   * selectSkills options for a turn. Shared with prefetchTurn: a draft asks the
+   * cross-encoder and the picker exactly what its turn will, or its answers
+   * would never be the ones the turn looks up.
+   */
+  private turnSkillOptions(
+    previousUserMessages: string[],
+    alreadyLoaded: ReturnType<typeof loadedSkillNames>,
+    liveTexts: string[]
+  ): Parameters<typeof selectSkills>[2] {
+    return {
+      usage: skillUsageLookup(),
+      previousUserMessages,
+      alreadyLoaded,
+      // A skill the chat lists already is not listed again.
+      alreadyListed: listedSkillLines(liveTexts),
+      pick: this.skillPicker()
+    };
+  }
+
+  /**
+   * Run the retrieval a turn with this text would run (query embedding, fact
+   * and skill scoring, the skill picker) while the user is still typing, so
+   * the turn finds the answers remembered (recall/result-memo.ts) when the
+   * text is sent as it was. Nothing is recorded, injected or returned, and a
+   * text that changes before Send just costs the work. One draft at a time;
+   * a newer draft replaces one still waiting.
+   */
+  prefetchTurn(input: DraftPrefetch): void {
+    this.prefetchNext = input;
+    if (this.prefetchBusy) return;
+    this.prefetchBusy = true;
+    void (async () => {
+      try {
+        while (this.prefetchNext) {
+          const next = this.prefetchNext;
+          this.prefetchNext = null;
+          await this.prefetchOnce(next).catch((error: unknown) => {
+            // quiet: the turn itself computes whatever the draft did not; it only waits longer.
+            log('pi', 'draft prefetch failed', { error: error instanceof Error ? error.message : String(error) });
+          });
+        }
+      } finally {
+        this.prefetchBusy = false;
+      }
+    })();
+  }
+
+  private prefetchBusy = false;
+  private prefetchNext: DraftPrefetch | null = null;
+
+  private async prefetchOnce(input: DraftPrefetch): Promise<void> {
+    const text = input.text;
+    if (!text.trim() || text.trim().startsWith('/')) return;
+    const threadId = input.threadId ?? null;
+    // A reply is running: the history the turn will read is not written yet.
+    if (threadId && this.turnWorker(threadId)) return;
+    // quiet: an unreadable chat store counts as private, as isPrivateTurn does.
+    const isPrivate = threadId ? await isChatPrivate(threadId).catch(() => true) : input.private === true;
+    if (isPrivate) return;
+    const history = threadId ? await this.draftHistory(threadId) : undefined;
+    const previousUserMessages = history !== undefined ? previousFactUserMessages(history) : [];
+    const liveTexts = history === undefined ? [] : liveUserTexts(history);
+    const skills = selectSkills(
+      text,
+      listSkillRecords(),
+      this.turnSkillOptions(previousUserMessages, loadedSkillNames(history), liveTexts)
+    );
+    const recall = isRecallEnabled() && input.recall !== false
+      ? getFactRerankClient().then((factReranker) => buildRecallContext(text, {
+          currentThreadId: threadId ?? undefined,
+          ...turnRecallQuery(factReranker, previousUserMessages)
+        }))
+      : null;
+    await Promise.all([skills, recall]);
+  }
+
+  /**
+   * The chat's history as buildMessage will read it: from the pi worker that
+   * holds the session when one is idle on it, else from the session file
+   * (following its last entry, which is the active leaf for a chat nobody
+   * branched). A guess that differs from what the turn reads costs only the
+   * reuse: its queries are different keys.
+   */
+  private async draftHistory(threadId: string): Promise<unknown> {
+    const live = this.workers.find((w) => w.proc?.running && w.activeThreadId === threadId && !w.currentTurn);
+    if (live?.proc) {
+      try {
+        const snapshot = await live.proc.request({ type: 'get_entries' }, 2_000);
+        if (live.activeThreadId === threadId) return snapshot.data;
+      } catch {
+        // quiet: the session file below answers the same question.
+      }
+    }
+    const file = await this.resolveSessionFile(threadId);
+    if (!file) return undefined;
+    // A chat full of pictures can be hundreds of megabytes; not worth reading for a draft.
+    if ((await stat(file)).size > DRAFT_HISTORY_MAX_BYTES) return undefined;
+    const entries: unknown[] = [];
+    let leafId: string | null = null;
+    for (const line of (await readFile(file, 'utf8')).split('\n')) {
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line) as { id?: unknown; parentId?: unknown };
+        if (typeof entry.id !== 'string' || !('parentId' in entry)) continue;
+        entries.push(entry);
+        leafId = entry.id;
+      } catch {
+        // quiet: a torn last line (pi still appending) is not an entry yet.
+      }
+    }
+    return { entries, leafId };
+  }
+
   private async buildMessage(
     input: StartTurnInput,
     threadId: string,
@@ -5315,6 +5466,26 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     worker?: PiWorker
   ): Promise<{ message: string; images: PiImageContent[] }> {
     const recallTimings: RecallTimings | undefined = turn?.recall;
+    const stages = new BuildStageClock();
+    // Context that depends on neither recall nor skills starts now and is
+    // awaited where its block goes, so it is read while the retrieval models
+    // work instead of after them. Same inputs, same order in the message: only
+    // when the reads happen changes. A read that fails still fails the turn at
+    // its own place (early() holds the rejection until then).
+    const earlyFiles = early(buildFilesContext());
+    const earlyConnected = early(buildConnectedFoldersContext());
+    const earlyCatalog = early(buildMcpCatalogContext(input.persona?.mcpServers ?? null));
+    const earlyCodingChoices = turn?.codingGrant?.kind === 'chat' && turn.codingGrant.target === null
+      // quiet: without the list the model can still ask the user, and a wrong pick is refused with the options attached.
+      ? codingChoicesText(input.originDeviceId).catch(() => '') : null;
+    const earlyComputerChoices = turn?.computerGrant?.kind === 'chat' && turn.computerGrant.device === null
+      // quiet: same as the coding list above.
+      ? computerChoicesText(input.originDeviceId).catch(() => '') : null;
+    const earlyBrowserChoices = turn?.browserGrant?.kind === 'chat' && turn.browserGrant.device === null
+      // quiet: same as the coding list above.
+      ? browserChoicesText(input.originDeviceId).catch(() => '') : null;
+    const earlySettings = early(readSettings());
+    const earlyAttachments = early(resolveAttachments(input.attachments ?? []));
     const blocks: string[] = [];
     // The user's standing custom instructions — an AUTHORITATIVE block, first and
     // distinct from recall (which is explicitly "not instructions"). Already resolved
@@ -5360,6 +5531,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         degrade('pi.history', 'chose facts and skills from the current message alone', error);
       }
     }
+    stages.mark('history');
     const previousUserMessages =
       historySnapshot !== undefined && !input.scheduled && !input.mail ? previousFactUserMessages(historySnapshot) : [];
     // What the model already has in front of it. Text that is there verbatim is
@@ -5377,14 +5549,11 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     const skillsStart = Date.now();
     const skillRecords = listSkillRecords();
     const skillsAlreadyLoaded = loadedSkillNames(historySnapshot);
-    const skillSelection = withWorkerTimings(turn?.workerTimings, () => selectSkills(input.input, skillRecords, {
-      usage: skillUsageLookup(),
-      previousUserMessages,
-      alreadyLoaded: skillsAlreadyLoaded,
-      // A skill the chat lists already is not listed again.
-      alreadyListed: listedSkillLines(liveTexts),
-      pick: this.skillPicker()
-    })).then(
+    const skillSelection = withWorkerTimings(turn?.workerTimings, () => selectSkills(
+      input.input,
+      skillRecords,
+      this.turnSkillOptions(previousUserMessages, skillsAlreadyLoaded, liveTexts)
+    )).then(
       (selection) => ({ selection, error: null as unknown }),
       (error: unknown) => ({ selection: null, error })
     );
@@ -5420,9 +5589,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         chosen,
         flags,
         injectedDocs,
-        factReranker,
-        previousUserMessages: factReranker?.factQuery ? previousUserMessages : [],
-        earlierUserMessages: previousUserMessages
+        ...turnRecallQuery(factReranker, previousUserMessages)
       }));
       if (recall) {
         blocks.push(recall);
@@ -5467,9 +5634,11 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     // Ranked against this message, top bodies inlined, the rest listed by name.
     // Sits after recall and before files so the model reads "what I remember" and
     // "how I do this" together, ahead of the ambient context blocks.
+    stages.mark('recall');
     let toolSkills: ReturnType<typeof toolSkillsForTurn> = [];
     try {
       const { selection, error } = await skillSelection;
+      stages.mark('skills');
       if (!selection) throw error;
       if (turn?.threadId === threadId) turn.skillsMs = Date.now() - skillsStart;
       toolSkills = toolSkillsForTurn(skillRecords, selection.inlined.map((s) => s.slug), skillsAlreadyLoaded);
@@ -5566,13 +5735,14 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     if (userSummary) ambient.add(userSummary, 'the summary of what you know about the user');
     // What memory holds, so the model knows when search_facts would find something.
     if (memoryTopics) ambient.add(memoryTopics, 'the topics in memory');
-    const files = await buildFilesContext();
+    stages.mark('tail');
+    const files = await earlyFiles();
     if (files) ambient.add(files, 'the workspace files list');
-    const connected = await buildConnectedFoldersContext();
+    const connected = await earlyConnected();
     if (connected) ambient.add(connected, 'the connected folders');
     // Cheap names+signatures catalog of routed MCP tools (schemas fetched on demand
     // via describe_tool). Keeps the prompt floor flat as more servers are added.
-    const catalog = await buildMcpCatalogContext(input.persona?.mcpServers ?? null);
+    const catalog = await earlyCatalog();
     if (catalog) ambient.add(catalog, 'the integrations (MCP tool) catalogue');
     // Right after the catalog, and gated the same way as the tools themselves: the
     // MCP list can run to hundreds of entries (browser automation among them), and
@@ -5582,23 +5752,15 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     if (web) ambient.add(web, 'the web access tools');
     // A chat whose coding agent / Mac the model names (Settings → Features →
     // "Let the model choose") is told what it can pick from, fresh each turn.
-    if (turn?.codingGrant?.kind === 'chat' && turn.codingGrant.target === null) {
-      // quiet: without the list the model can still ask the user, and a wrong pick is refused with the options attached.
-      const choices = await codingChoicesText(input.originDeviceId).catch(() => '');
-      if (choices) ambient.add(choices, 'the coding agents you can choose');
-    }
-    if (turn?.computerGrant?.kind === 'chat' && turn.computerGrant.device === null) {
-      // quiet: same as the coding list above.
-      const choices = await computerChoicesText(input.originDeviceId).catch(() => '');
-      if (choices) ambient.add(choices, 'the computers you can control');
-    }
-    if (turn?.browserGrant?.kind === 'chat' && turn.browserGrant.device === null) {
-      // quiet: same as the coding list above.
-      const choices = await browserChoicesText(input.originDeviceId).catch(() => '');
-      if (choices) ambient.add(choices, 'the browsers you can drive');
-    }
+    // Started at the top (earlyCodingChoices…), under the same grant checks.
+    const codingChoices = earlyCodingChoices ? await earlyCodingChoices : '';
+    if (codingChoices) ambient.add(codingChoices, 'the coding agents you can choose');
+    const computerChoices = earlyComputerChoices ? await earlyComputerChoices : '';
+    if (computerChoices) ambient.add(computerChoices, 'the computers you can control');
+    const browserChoices = earlyBrowserChoices ? await earlyBrowserChoices : '';
+    if (browserChoices) ambient.add(browserChoices, 'the browsers you can drive');
     try {
-      const exec = (await readSettings()).exec;
+      const exec = (await earlySettings()).exec;
       if (exec.enabled) {
         const hint = hostShellAgentHint(resolveHostShell(exec));
         if (hint) ambient.add(hint, 'the shell hint');
@@ -5618,7 +5780,9 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
 
     // Images go to pi natively; text-like files and PDF text layers are inlined,
     // other binaries noted and dropped.
-    const { images, textBlocks, rejected } = await resolveAttachments(input.attachments ?? []);
+    stages.mark('context');
+    const { images, textBlocks, rejected } = await earlyAttachments();
+    stages.mark('attachments');
     // Each attached image gets an id the model can pass to generate_image as a
     // reference ("make this photo a watercolor"). The marker rides in the
     // context fence, so replay strips it and reads the ids back (stripMarkers).
@@ -5678,6 +5842,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
             lookups
           )}\n\n${body}`
         : body;
+    stages.mark('rest');
+    if (turn?.threadId === threadId) turn.buildStages = stages.result();
     return { message, images };
   }
 

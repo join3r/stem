@@ -76,6 +76,8 @@ export interface TurnContext {
   buildMs?: number; // buildMessage total (recall + files + attachments)
   recall?: { facts?: number; embed?: number; rerank?: number; search?: number; total?: number };
   skillsMs?: number; // skill selection inside buildMessage
+  /** buildMessage's wall time by stage, in ms (pi/build-stages.ts). */
+  buildStages?: Record<string, number>;
   /** What this turn's requests to the local retrieval worker cost (recall/worker-timings.ts). */
   workerTimings?: WorkerTimings;
   /**
