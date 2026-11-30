@@ -154,6 +154,15 @@ struct StartTurnInput: Encodable {
     var personaId: String?
 }
 
+/// A paused draft for the server to prepare its turn from (backend:prefetchTurn).
+struct PrefetchTurnInput: Encodable {
+    var threadId: String?
+    /// Exactly the text Send would start the turn with.
+    var text: String
+    var `private`: Bool?
+    var personaId: String?
+}
+
 struct StartTurnResult: Decodable {
     var threadId: String?
     var turnId: String?

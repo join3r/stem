@@ -123,6 +123,8 @@ final class DemoServer {
             return .null
         case "backend:startTurn":
             return startTurn(arg(0))
+        case "backend:prefetchTurn":
+            return .null
         case "backend:interruptTurn":
             interrupt(str(0))
             return .null

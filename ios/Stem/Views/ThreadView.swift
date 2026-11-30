@@ -101,7 +101,8 @@ struct ThreadView: View {
                         onLearn: store.threadId == nil ? nil : { await store.learn(focus: $0) },
                         chatFormat: store.format.map { (value: $0, set: switchFormat) },
                         focusRequest: focusRequest,
-                        voice: session.voiceAllowed ? (voice, toggleVoice) : nil)
+                        voice: session.voiceAllowed ? (voice, toggleVoice) : nil,
+                        onDraftPause: prefetch)
                 }
             }
         }
@@ -256,6 +257,18 @@ struct ThreadView: View {
         return await store.send(text: text, previews: files.map(\.preview),
                                 upload: { try await Uploads.upload(files, client: client) },
                                 personaId: personaId, private: draft.isPrivate)
+    }
+
+    /// A typing pause: the server runs this draft's memory and skill matching
+    /// now, so Send finds it done. Same chat, persona and privacy as `send`.
+    /// Quiet: an older server has no such channel, and Send does the work anyway.
+    private func prefetch(_ text: String) {
+        let input = PrefetchTurnInput(
+            threadId: store.threadId, text: text,
+            private: store.threadId == nil && draft.isPrivate ? true : nil,
+            personaId: store.threadId == nil ? draft.personaId : nil)
+        let client = session.client
+        Task { try? await client.run("backend:prefetchTurn", [.from(input)]) }
     }
 
     private func toggleVoice() {

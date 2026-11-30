@@ -44,6 +44,11 @@ struct Composer: View {
     var page: AnyView?
     /// Send's label in the page layout ("Send to Normal").
     var sendTitle: String?
+    /// The user paused typing on this text (exactly what Send would send), so
+    /// the server can prepare the turn's memory and skill matching ahead of
+    /// Send. Once per distinct text; not for notes, slash commands, while the
+    /// reply runs or offline.
+    var onDraftPause: ((String) -> Void)?
 
     @Environment(Session.self) private var session
     @State private var noteMode = false
@@ -59,10 +64,24 @@ struct Composer: View {
     @AppStorage(PhoneDictation.introKey) private var dictationIntroSeen = false
     @State private var showDictationIntro = false
     @FocusState private var focused: Bool
+    @State private var lastPausedDraft: String?
+
+    /// How long typing stops before the draft goes over (as on the desktop).
+    private static let draftPauseMs = 700
 
     private var trimmed: String { draft.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool {
         !sending && (!trimmed.isEmpty || !draft.attachments.isEmpty) && (!busy || noteMode || onSteer != nil)
+    }
+    /// The draft a typing pause would hand over (onDraftPause), nil when none.
+    /// While the reply runs the chat's history is about to change, so work
+    /// done now would not match the turn.
+    private var pausableDraft: String? {
+        guard onDraftPause != nil, !noteMode, !busy, !sending,
+              session.connection.status != .offline else { return nil }
+        let text = trimmed
+        guard !text.isEmpty, !text.hasPrefix("/"), text != lastPausedDraft else { return nil }
+        return text
     }
     /// Running, and Send queues behind the reply.
     private var queueing: Bool { busy && !noteMode && onSteer != nil }
@@ -72,6 +91,13 @@ struct Composer: View {
             if let page { pageBody(page) } else { barBody }
         }
         .onChange(of: draft) { _, d in DraftStore.save(draftKey, d) }
+        // Every keystroke restarts the wait, so a typing burst sends nothing.
+        .task(id: pausableDraft) {
+            guard let text = pausableDraft else { return }
+            do { try await Task.sleep(for: .milliseconds(Self.draftPauseMs)) } catch { return }
+            lastPausedDraft = text
+            onDraftPause?(text)
+        }
         .task(id: focusRequest) {
             guard focusRequest > 0 else { return }
             // In a sheet the field can't take focus until the sheet has settled.
