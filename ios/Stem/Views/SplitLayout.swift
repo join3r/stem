@@ -45,9 +45,10 @@ struct RouteLink<Label: View>: View {
     }
 }
 
-/// New chat and New mail, side by side wherever they show: on both lists,
-/// and on an open chat or mail when it fills the screen, so either is a tap
-/// away next to Back.
+/// New chat and New mail, side by side wherever they show: on an open chat
+/// or mail (and the empty pane beside the list), and on both lists when they
+/// fill the screen, so either is a tap away. Side by side they sit on the
+/// right-hand pane, not the list, where a thumb reaches them.
 struct ComposeButtons: ToolbarContent {
     @Environment(AppModel.self) private var app
     /// The chat folder on screen (nil: the one the chat path is in): a new
@@ -80,6 +81,7 @@ struct SplitDetail: View {
                 RouteDestination(route: route)
             } else {
                 ContentUnavailableView(empty, systemImage: systemImage)
+                    .toolbar { ComposeButtons() }
             }
         }
         // A fresh page per selection: its scroll position, store and draft.

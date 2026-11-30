@@ -111,7 +111,8 @@ struct ChatFolderList: View {
         .toolbar {
             OfflineToolbarItem()
             ToolbarItem(placement: .topBarTrailing) { menu }
-            ComposeButtons(folderId: folderId)
+            // Side by side, the open chat pane carries these, nearer the thumb.
+            if !app.splitLayout { ComposeButtons(folderId: folderId) }
         }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $name)

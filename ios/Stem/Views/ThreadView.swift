@@ -116,8 +116,7 @@ struct ThreadView: View {
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Beside the list, the list pane carries these.
-            if !app.splitLayout { ComposeButtons() }
+            ComposeButtons()
             if store.isPrivate {
                 ToolbarItem(placement: .topBarTrailing) {
                     Image(systemName: "eye.slash").foregroundStyle(.secondary).accessibilityLabel("Private chat")

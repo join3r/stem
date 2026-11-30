@@ -75,7 +75,8 @@ struct MailListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 OfflineToolbarItem()
-                ComposeButtons()
+                // Side by side, the open mail pane carries these, nearer the thumb.
+                if !app.splitLayout { ComposeButtons() }
             }
             .task { if !session.mail.loaded { await session.mail.reload() } }
     }
@@ -240,8 +241,7 @@ struct MailConversationView: View {
         .navigationTitle(conversation?.subject ?? "Mail")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Beside the list, the list pane carries these.
-            if !app.splitLayout { ComposeButtons() }
+            ComposeButtons()
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if working {
