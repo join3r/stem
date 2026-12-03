@@ -496,8 +496,8 @@ final class ThreadStore {
         let turnId = unanswered.flatMap { $0.text == text && $0.files == previews.count ? $0.turnId : nil }
             ?? UUID().uuidString.lowercased()
         // Ask for time to finish if the user switches apps right after sending.
-        let background = UIApplication.shared.beginBackgroundTask(withName: "startTurn")
-        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+        let background = BackgroundTime("startTurn")
+        defer { background.end() }
         let localId = "local-\(turnId)"
         messages.append(ChatMessage(id: localId, role: "user", content: text,
                                     attachments: previews.isEmpty ? nil : previews,
@@ -524,8 +524,21 @@ final class ThreadStore {
             serviceTier: s.serviceTier, format: threadId == nil ? s.format : nil,
             private: threadId == nil && isPrivate ? true : nil,
             attachments: attachments.isEmpty ? nil : attachments, personaId: personaId)
+        let sentAt = Date()
         do {
-            let r = try await client.call("backend:startTurn", [.from(input)], as: StartTurnResult.self)
+            let r: StartTurnResult
+            do {
+                r = try await client.call("backend:startTurn", [.from(input)], as: StartTurnResult.self)
+            } catch let e as StemError where e.unreachable {
+                // Switching apps cuts the request, not the turn: the server
+                // most likely made the chat and is answering it. Keep the
+                // message and ask again with the same turn id once the phone
+                // is back; the server answers with the turn it already started
+                // (or starts it now if it never arrived). The background time
+                // is handed back first: waiting it out gets the app killed.
+                background.end()
+                r = try await startAgain(input, turnId: turnId, since: sentAt, firstError: e)
+            }
             unanswered = nil
             if threadId == nil, let t = r.threadId {
                 threadId = t
@@ -563,6 +576,36 @@ final class ThreadStore {
         }
     }
 
+    /// How long a lost send is asked again. The server remembers a turn id
+    /// for ten minutes (start-turn-once.ts); past that a resend could start
+    /// it twice, so the send fails the old way and the user decides.
+    private static let resendWindow: TimeInterval = 9 * 60
+
+    /// The send whose answer was lost and is being asked again; Stop clears it.
+    @ObservationIgnored private var resending: String?
+
+    /// Asks startTurn again with the same turn id until it answers, the
+    /// window closes, or Stop is pressed. Tries whenever the stream is live,
+    /// and every few seconds regardless (the stream may lag the RPC path).
+    private func startAgain(_ input: StartTurnInput, turnId: String, since: Date,
+                            firstError: StemError) async throws -> StartTurnResult {
+        resending = turnId
+        defer { if resending == turnId { resending = nil } }
+        var lastTry = Date()
+        while resending == turnId, Date().timeIntervalSince(since) < Self.resendWindow {
+            try? await Task.sleep(for: .seconds(1))
+            guard resending == turnId else { break }
+            guard session.connection.status == .live || Date().timeIntervalSince(lastTry) >= 5 else { continue }
+            lastTry = Date()
+            do {
+                return try await client.call("backend:startTurn", [.from(input)], as: StartTurnResult.self)
+            } catch let e as StemError where e.unreachable {
+                continue
+            }
+        }
+        throw firstError
+    }
+
     /// The turn Stop should interrupt: live events first, then the server's
     /// snapshot, then what this phone just sent.
     private var stoppableTurn: String? {
@@ -576,6 +619,7 @@ final class ThreadStore {
     /// Stop the reply. Messages still queued behind it come back first
     /// (`chats:queueTake`): returned as one text for the composer.
     func stop() async -> String? {
+        resending = nil
         let taken = await takeQueue()
         guard let turn = stoppableTurn else { return taken }
         do { try await client.run("backend:interruptTurn", [.string(turn)]) }
@@ -752,5 +796,24 @@ enum ActivityText {
             if let d = a.detail, !d.isEmpty { return "\(name) · \(d)" }
             return name
         }
+    }
+}
+
+/// Background time for one request, handed back exactly once: on `end()`, or
+/// when iOS says it is up (a task still held then gets the app killed).
+@MainActor
+private final class BackgroundTime {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
