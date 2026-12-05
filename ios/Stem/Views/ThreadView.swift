@@ -146,6 +146,10 @@ struct ThreadView: View {
             if old == nil, let new {
                 DraftStore.clear(draftKey, Draft())
                 draftKey = "chat:\(new)"
+                // The open New chat page is this chat now, wherever it is rebuilt.
+                if app.chatPath.contains(where: { if case .newChat = $0 { true } else { false } }) {
+                    app.newChatThread = new
+                }
             }
         }
     }

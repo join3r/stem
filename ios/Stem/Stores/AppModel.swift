@@ -16,6 +16,28 @@ enum Route: Hashable {
 extension Route {
     var isFolder: Bool { if case .folder = self { true } else { false } }
 
+    /// One line per route, for keeping the open screens across launches.
+    var saved: String {
+        switch self {
+        case .thread(let id): "thread:\(id)"
+        case .newChat(let folderId): "new:\(folderId ?? "")"
+        case .folder(let id): "folder:\(id)"
+        case .mail(let id): "mail:\(id)"
+        }
+    }
+
+    init?(saved: String) {
+        guard let sep = saved.firstIndex(of: ":") else { return nil }
+        let id = String(saved[saved.index(after: sep)...])
+        switch saved[..<sep] {
+        case "thread" where !id.isEmpty: self = .thread(id)
+        case "new": self = .newChat(folderId: id.isEmpty ? nil : id)
+        case "folder" where !id.isEmpty: self = .folder(id)
+        case "mail" where !id.isEmpty: self = .mail(id)
+        default: return nil
+        }
+    }
+
     /// `stem://chat/<threadId>` / `stem://mail/<conversationId>`, the links
     /// read_past_chat gives the model for earlier chats; nil for anything else.
     static func inAppLink(_ url: URL) -> Route? {
@@ -34,9 +56,15 @@ extension Route {
 @MainActor @Observable
 final class AppModel {
     private(set) var session: Session?
-    var tab: AppTab = .chats
-    var chatPath: [Route] = []
-    var mailPath: [Route] = []
+    var tab: AppTab = .chats { didSet { saveScreens() } }
+    var chatPath: [Route] = [] { didSet { saveScreens() } }
+    var mailPath: [Route] = [] { didSet { saveScreens() } }
+    /// The chat the open New chat page became once its first send started
+    /// it. The route stays `.newChat` (swapping it would rebuild the page
+    /// mid-reply), so a page rebuilt later — the layout switching between
+    /// stack and split on rotating, folding or unfolding — opens this chat
+    /// instead of an empty New chat.
+    var newChatThread: String? { didSet { saveScreens() } }
     /// Wide screen (unfolded phone, iPad): the list and the open chat or mail
     /// side by side. Set by MainTabs from the horizontal size class.
     var splitLayout = false
@@ -48,7 +76,48 @@ final class AppModel {
     @ObservationIgnored var pushToken: String?
 
     init() {
-        if let creds = CredentialStore.load() { session = Session(creds: creds) }
+        if let creds = CredentialStore.load() {
+            session = Session(creds: creds)
+            restoreScreens()
+        }
+    }
+
+    // MARK: Open screens across launches
+
+    /// iOS ends a backgrounded app whenever it wants memory; coming back
+    /// should still show the chat or mail that was open, not the list.
+    private static let screensKey = "stem.openScreens"
+    @ObservationIgnored private var restoring = false
+
+    private func saveScreens() {
+        guard !restoring else { return }
+        guard session?.isDemo == false else {
+            UserDefaults.standard.removeObject(forKey: Self.screensKey)
+            return
+        }
+        let chats = chatPath.map { route -> String in
+            if case .newChat = route, let t = newChatThread { return Route.thread(t).saved }
+            return route.saved
+        }
+        let screens: [String: [String]] = [
+            "tab": [tab == .mail ? "mail" : tab == .settings ? "settings" : "chats"],
+            "chats": chats,
+            "mail": mailPath.map(\.saved),
+        ]
+        UserDefaults.standard.set(screens, forKey: Self.screensKey)
+    }
+
+    private func restoreScreens() {
+        guard let screens = UserDefaults.standard.dictionary(forKey: Self.screensKey) as? [String: [String]] else { return }
+        restoring = true
+        defer { restoring = false }
+        switch screens["tab"]?.first {
+        case "mail": tab = .mail
+        case "settings": tab = .settings
+        default: tab = .chats
+        }
+        chatPath = (screens["chats"] ?? []).compactMap(Route.init(saved:))
+        mailPath = (screens["mail"] ?? []).compactMap(Route.init(saved:))
     }
 
     func paired(_ creds: Credentials) {
@@ -64,6 +133,7 @@ final class AppModel {
         session?.close()
         chatPath = []
         mailPath = []
+        newChatThread = nil
         tab = .chats
         session = Session(client: StemClient(demo: DemoServer()))
     }
@@ -77,6 +147,7 @@ final class AppModel {
             DraftStore.clearAll()
             chatPath = []
             mailPath = []
+            newChatThread = nil
             return
         }
         let client = s.client
@@ -89,6 +160,7 @@ final class AppModel {
         ChatListStore.clearCache()
         chatPath = []
         mailPath = []
+        newChatThread = nil
     }
 
     func registerPush() {
@@ -102,6 +174,7 @@ final class AppModel {
             tab = .mail
             mailPath = [route]
         case .thread, .newChat, .folder:
+            if case .newChat = route { newChatThread = nil }
             tab = .chats
             chatPath = [route]
         }
@@ -112,7 +185,9 @@ final class AppModel {
     func select(_ route: Route) {
         switch route {
         case .mail: mailPath = [route]
-        case .thread, .newChat: chatPath = chatPath.filter(\.isFolder) + [route]
+        case .thread, .newChat:
+            if case .newChat = route { newChatThread = nil }
+            chatPath = chatPath.filter(\.isFolder) + [route]
         case .folder: chatPath = chatPath.filter(\.isFolder) + [route] + (chatSelection.map { [$0] } ?? [])
         }
     }
@@ -151,6 +226,7 @@ final class AppModel {
             DraftStore.clearAll()
             chatPath = []
             mailPath = []
+            newChatThread = nil
             paired(creds)
             return nil
         } catch {

@@ -8,12 +8,14 @@ import SwiftUI
 /// The screen a route opens, in a pushed stack page or the right-hand pane.
 struct RouteDestination: View {
     @Environment(Session.self) private var session
+    @Environment(AppModel.self) private var app
     let route: Route
 
     var body: some View {
         switch route {
         case .thread(let id): ThreadView(session: session, threadId: id).id(id)
-        case .newChat(let folderId): ThreadView(session: session, threadId: nil, folderId: folderId)
+        // Once its first send made it a chat, a rebuilt page opens that chat.
+        case .newChat(let folderId): ThreadView(session: session, threadId: app.newChatThread, folderId: folderId)
         case .folder(let id): ChatFolderView(folderId: id)
         case .mail(let id): MailConversationView(conversationId: id)
         }
