@@ -107,9 +107,10 @@ describe('stemAssistantInstructions', () => {
       asHost(kind);
       // Markdown chats pay for nothing they don't use; the MDX card is the one
       // deliberate cost, measured by npm run eval:mdx. +400 on 2026-11-24 for the
-      // wait-for-work-you-started rule (chats ended on "still pending").
-      expect(stemAssistantInstructions('md').length).toBeLessThanOrEqual(5400);
-      expect(stemAssistantInstructions('mdx').length).toBeLessThanOrEqual(8800);
+      // wait-for-work-you-started rule (chats ended on "still pending"). +200 on
+      // 2026-12-07 for search-memory-before-asking (replayed turn: 1/6 → 8/8).
+      expect(stemAssistantInstructions('md').length).toBeLessThanOrEqual(5600);
+      expect(stemAssistantInstructions('mdx').length).toBeLessThanOrEqual(9000);
       const prompt = stemAssistantInstructions();
       // The large examples/procedures must remain available without being
       // transmitted on every greeting.
