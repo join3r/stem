@@ -65,6 +65,10 @@ final class AppModel {
     /// stack and split on rotating, folding or unfolding — opens this chat
     /// instead of an empty New chat.
     var newChatThread: String? { didSet { saveScreens() } }
+    /// Bumped by every New chat tap. The route alone can't tell two New chat
+    /// pages apart, so pressing New chat on a New chat page that already
+    /// became a chat would keep that page; this makes it a fresh one.
+    private(set) var newChatPage = 0
     /// Wide screen (unfolded phone, iPad): the list and the open chat or mail
     /// side by side. Set by MainTabs from the horizontal size class.
     var splitLayout = false
@@ -174,7 +178,7 @@ final class AppModel {
             tab = .mail
             mailPath = [route]
         case .thread, .newChat, .folder:
-            if case .newChat = route { newChatThread = nil }
+            if case .newChat = route { newChatThread = nil; newChatPage += 1 }
             tab = .chats
             chatPath = [route]
         }
@@ -186,7 +190,7 @@ final class AppModel {
         switch route {
         case .mail: mailPath = [route]
         case .thread, .newChat:
-            if case .newChat = route { newChatThread = nil }
+            if case .newChat = route { newChatThread = nil; newChatPage += 1 }
             chatPath = chatPath.filter(\.isFolder) + [route]
         case .folder: chatPath = chatPath.filter(\.isFolder) + [route] + (chatSelection.map { [$0] } ?? [])
         }

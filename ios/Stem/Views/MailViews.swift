@@ -241,7 +241,8 @@ struct MailConversationView: View {
         .navigationTitle(conversation?.subject ?? "Mail")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ComposeButtons()
+            // Only beside the list; full screen, the top bar is Back and this page's own.
+            if app.splitLayout { ComposeButtons() }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if working {

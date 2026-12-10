@@ -15,7 +15,8 @@ struct RouteDestination: View {
         switch route {
         case .thread(let id): ThreadView(session: session, threadId: id).id(id)
         // Once its first send made it a chat, a rebuilt page opens that chat.
-        case .newChat(let folderId): ThreadView(session: session, threadId: app.newChatThread, folderId: folderId)
+        case .newChat(let folderId):
+            ThreadView(session: session, threadId: app.newChatThread, folderId: folderId).id(app.newChatPage)
         case .folder(let id): ChatFolderView(folderId: id)
         case .mail(let id): MailConversationView(conversationId: id)
         }
@@ -47,10 +48,11 @@ struct RouteLink<Label: View>: View {
     }
 }
 
-/// New chat and New mail, side by side wherever they show: on an open chat
-/// or mail (and the empty pane beside the list), and on both lists when they
-/// fill the screen, so either is a tap away. Side by side they sit on the
-/// right-hand pane, not the list, where a thumb reaches them.
+/// The compose buttons. Side by side (unfolded, iPad) New chat and New mail
+/// both sit on the right-hand pane, the open chat or mail or the empty
+/// placeholder, where a thumb reaches them. On a phone-width screen only the
+/// list carries one, for its own tab, like before the split layout: an open
+/// chat or mail keeps its top bar to Back and its own actions.
 struct ComposeButtons: ToolbarContent {
     @Environment(AppModel.self) private var app
     /// The chat folder on screen (nil: the one the chat path is in): a new
@@ -58,21 +60,28 @@ struct ComposeButtons: ToolbarContent {
     var folderId: String?
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { app.composingMail = true } label: { Image(systemName: "envelope.badge.plus") }
+        if app.splitLayout || app.tab == .mail {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { app.composingMail = true } label: {
+                    Image(systemName: app.splitLayout ? "envelope.badge.plus" : "square.and.pencil")
+                }
                 .accessibilityLabel("New mail")
+            }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                if app.tab == .chats { app.select(.newChat(folderId: folderId ?? app.chatFolderId)) } else { app.open(.newChat(folderId: nil)) }
-            } label: { Image(systemName: "square.and.pencil") }
-                .accessibilityLabel("New chat")
+        if app.splitLayout || app.tab != .mail {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    if app.tab == .chats { app.select(.newChat(folderId: folderId ?? app.chatFolderId)) } else { app.open(.newChat(folderId: nil)) }
+                } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("New chat")
+            }
         }
     }
 }
 
 /// The right-hand pane: the selected chat or mail, or a placeholder.
 struct SplitDetail: View {
+    @Environment(AppModel.self) private var app
     let route: Route?
     let empty: String
     let systemImage: String
@@ -87,7 +96,13 @@ struct SplitDetail: View {
             }
         }
         // A fresh page per selection: its scroll position, store and draft.
-        .id(route)
+        // A second New chat is the same route, so its tap count tells it apart.
+        .id(Key(route: route, newChat: route.map { if case .newChat = $0 { app.newChatPage } else { 0 } } ?? 0))
+    }
+
+    private struct Key: Hashable {
+        let route: Route?
+        let newChat: Int
     }
 }
 

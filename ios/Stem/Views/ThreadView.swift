@@ -116,7 +116,8 @@ struct ThreadView: View {
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ComposeButtons()
+            // Only beside the list; full screen, the top bar is Back and this page's own.
+            if app.splitLayout { ComposeButtons() }
             if store.isPrivate {
                 ToolbarItem(placement: .topBarTrailing) {
                     Image(systemName: "eye.slash").foregroundStyle(.secondary).accessibilityLabel("Private chat")
