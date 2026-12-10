@@ -79,6 +79,52 @@ test.describe('message actions', () => {
     await expect(mainWindow.locator('.messages')).not.toContainText('RED');
   });
 
+  test('editing a long message opens a box tall and wide enough to show it', async ({ mainWindow }) => {
+    test.setTimeout(180_000);
+    const para =
+      'This is a deliberately long message that wraps across several lines in the chat so the editor has real text to show. ';
+    const long = `${para.repeat(4)}\n\n${para.repeat(3)}\n\nReply with exactly the single word LONG and nothing else.`;
+    await send(mainWindow, long);
+    await waitForReply(mainWindow, /long/i);
+
+    const userMsg = mainWindow.locator('.message-user').last();
+    await userMsg.hover();
+    await userMsg.getByLabel('Edit & re-run').click();
+
+    const editor = mainWindow.locator('.message-edit textarea');
+    await expect(editor).toBeVisible();
+    const m = await editor.evaluate((el) => {
+      const ta = el as HTMLTextAreaElement;
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+      return {
+        height: ta.clientHeight,
+        scroll: ta.scrollHeight,
+        lines: ta.clientHeight / lh,
+        width: ta.getBoundingClientRect().width,
+        pane: ta.closest('.messages')!.getBoundingClientRect().width
+      };
+    });
+    // The whole text fits without an inner scrollbar, spanning many lines…
+    expect(m.scroll).toBeLessThanOrEqual(m.height + 1);
+    expect(m.lines).toBeGreaterThan(5);
+    // …and the box isn't shrunk to a narrow strip.
+    expect(m.width).toBeGreaterThan(m.pane * 0.5);
+    await mainWindow.screenshot({ path: test.info().outputPath('long-edit.png') });
+
+    // Bubbles layout shrink-wraps the user bubble; the editor must still open wide.
+    await mainWindow.evaluate(() => document.documentElement.setAttribute('data-chat-layout', 'bubbles'));
+    await mainWindow.waitForTimeout(100); // let the resize observer re-fit
+    const bw = await editor.evaluate((el) => ({
+      width: el.getBoundingClientRect().width,
+      pane: el.closest('.messages')!.getBoundingClientRect().width,
+      height: el.clientHeight,
+      scroll: el.scrollHeight
+    }));
+    expect(bw.width).toBeGreaterThan(bw.pane * 0.5);
+    expect(bw.scroll).toBeLessThanOrEqual(bw.height + 1);
+    await mainWindow.screenshot({ path: test.info().outputPath('long-edit-bubbles.png') });
+  });
+
   test('retries an assistant reply without duplicating the turn', async ({ mainWindow }) => {
     test.setTimeout(180_000);
     await send(mainWindow, 'Reply with exactly the single word OKAY and nothing else.');

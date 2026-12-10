@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -336,10 +337,42 @@ function MessageEditBox({
   onCancel: () => void;
 }) {
   const [text, setText] = useState(initial);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // Grow with the text so a long message opens at its full height (up to a cap,
+  // then it scrolls) instead of in a one-line slit.
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const needed = el.scrollHeight + 2; // + borders (border-box)
+    const max = Math.round(window.innerHeight * 0.6);
+    el.style.height = `${Math.min(needed, max)}px`;
+    el.style.overflowY = needed > max ? 'auto' : 'hidden';
+  }, []);
+  useLayoutEffect(fit, [text, fit]);
+  // Re-fit when the width changes (pane resize, layout switch): narrower = more lines.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = el.offsetWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetWidth === lastWidth) return;
+      lastWidth = el.offsetWidth;
+      fit();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit]);
   return (
     <div className="message-edit">
       <textarea
+        ref={ref}
         autoFocus
+        onFocus={(e) => {
+          // Caret at the end, where an edit usually starts.
+          const n = e.currentTarget.value.length;
+          e.currentTarget.setSelectionRange(n, n);
+        }}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {

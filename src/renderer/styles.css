@@ -5220,6 +5220,9 @@ select.vfield:focus { outline: none; border-radius: var(--radius-sm); box-shadow
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--accent) 13%, var(--surface));
 }
+/* While editing, the bubble takes its full width so the box isn't sized to a
+   short textarea's intrinsic width. */
+:root[data-chat-layout='bubbles'] .message-user > .message-body:has(> .message-edit) { flex: 1 1 auto; }
 :root[data-chat-layout='bubbles'] .message-user .message-who { justify-content: flex-end; margin-bottom: 0; }
 :root[data-chat-layout='bubbles'] .message-user .message-who:not(:has(.message-pinned, .message-meta, .message-steered)) { display: none; }
 /* The hover actions hang under the bubble, aligned to its right edge. */
