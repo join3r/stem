@@ -2,9 +2,11 @@
 import { searchMemoryHybrid, rankFactsLexically } from './search';
 import { COSINE_FLOORS, cosineFloorsFor } from './embed-scale';
 import { hybridSearchSummaries } from './search-core';
-import { searchFolderDocs, type FolderDocHit } from '../folder-index';
+import { searchFolderDocs, getFolderIndexStamp, type FolderDocHit } from '../folder-index';
 import { scanSummariesOffThread } from './scan';
 import { getEmbeddingsClient, getFactRerankClient, type FactRerankClient } from './retrieval';
+import type { RerankOptions } from './rerank';
+import { createResultMemo, memoKey } from './result-memo';
 import { log } from '../log';
 import { degrade } from '../degrade';
 import { INLINE_FACT_EMBED_MAX, embedMissingFactVectors } from './embed-facts';
@@ -13,7 +15,7 @@ import type { EmbeddingsClient } from './embeddings';
 import { cosineSim, dot, magnitude } from './vector';
 import { recallStore, MAX_PINNED_FACTS, type Fact, type FactTier, type InjectedDocRef } from './store';
 import { peopleForTurn, type PeopleBlockEntry } from './people-context';
-const { dbHandle, enqueueRelationChecks, getInjectableFacts, getFactsGeneration, getFactsMissingVector, getFactVectors, getUsageWeight, upsertFactVectorForSnapshot, getMaxRelevantFacts, getFactCosineM } = recallStore;
+const { dbHandle, enqueueRelationChecks, getEpisodicStamp, getInjectableFacts, getFactsGeneration, getFactsMissingVector, getFactVectors, getUsageWeight, upsertFactVectorForSnapshot, getMaxRelevantFacts, getFactCosineM } = recallStore;
 
 // Builds the per-turn recall context Stem prepends to the user's message.
 // Two parts: Level-1 durable facts and Level-2 episodic hits relevant to the
@@ -125,6 +127,123 @@ interface TurnQueryEmbedding {
 }
 
 type QueryEmbedGetter = () => Promise<TurnQueryEmbedding | null>;
+
+/**
+ * Memoized query-embed pair for one turn. When `factQuery === userText` (turn 1
+ * or no reranker context), both getters share one single-text embed. When they
+ * differ (turn 2+ with previous user messages), the first call embeds BOTH in
+ * one batched `client.embed([factQuery, userText], 'query')` call — reusing
+ * any individual text already remembered by `retrieval.ts` and running one
+ * forward pass on batch-capable embedders (EmbeddingGemma 2) instead of two
+ * sequential passes separated by the whole rerank wait.
+ */
+function makeTurnQueryEmbedders(
+  userText: string,
+  factQuery: string,
+  timings?: RecallTimings
+): { getQueryEmbedding: QueryEmbedGetter; getFactEmbedding: QueryEmbedGetter } {
+  if (factQuery === userText) {
+    const single = makeQueryEmbedder(userText, timings);
+    return { getQueryEmbedding: single, getFactEmbedding: single };
+  }
+  let batch: Promise<{ fact: TurnQueryEmbedding; user: TurnQueryEmbedding } | null> | null = null;
+  const resolveBoth = () => {
+    batch ??= (async () => {
+      const client = getEmbeddingsClient();
+      if (!client || !(await client.available())) return null;
+      const model = (await client.modelId()) ?? '';
+      if (!model) return null;
+      const start = Date.now();
+      try {
+        const [factVec, userVec] = await client.embed([factQuery, userText], 'query');
+        if (!factVec || !userVec) return null;
+        return {
+          fact: { vec: factVec, model, client },
+          user: { vec: userVec, model, client }
+        };
+      } catch (error) {
+        degrade('recall.inject', 'ran the turn without a query embedding', error);
+        return null;
+      } finally {
+        if (timings) timings.embed = (timings.embed ?? 0) + (Date.now() - start);
+      }
+    })();
+    return batch;
+  };
+  return {
+    getFactEmbedding: () => resolveBoth().then((r) => r?.fact ?? null),
+    getQueryEmbedding: () => resolveBoth().then((r) => r?.user ?? null)
+  };
+}
+
+interface EpisodicSearchBundle {
+  summaryHits: Awaited<ReturnType<typeof hybridSearchSummaries>>;
+  rawUserHits: Awaited<ReturnType<typeof searchMemoryHybrid>>;
+  docHits: FolderDocHit[];
+}
+
+// Short-lived memo for episodic + summary + folder-doc search so a turn whose
+// draft already ran prefetchTurn reuses the exact scans instead of re-running
+// ~350-730 ms of scan-worker work. Keyed on the real DB stamps (messages,
+// summaries, vectors, folder index revision/settings), so any write between
+// prefetch and Send misses cleanly.
+const episodicSearchMemo = createResultMemo<EpisodicSearchBundle>({ max: 24, ttlMs: 60_000 });
+
+async function runEpisodicAndDocSearch(
+  userText: string,
+  currentThreadId: string | null,
+  getQueryEmbedding: QueryEmbedGetter,
+  timings?: RecallTimings,
+  signal?: AbortSignal
+): Promise<EpisodicSearchBundle> {
+  if (signal?.aborted) return { summaryHits: [], rawUserHits: [], docHits: [] };
+  const embedModel = (await getQueryEmbedding())?.model ?? '';
+  if (signal?.aborted) return { summaryHits: [], rawUserHits: [], docHits: [] };
+  let key: string | null = null;
+  try {
+    const [episodicStamp, folderStamp] = await Promise.all([
+      Promise.resolve(getEpisodicStamp()),
+      getFolderIndexStamp()
+    ]);
+    key = memoKey(userText, currentThreadId ?? '', embedModel, episodicStamp, folderStamp);
+  } catch {
+    // quiet: an unreadable stamp just skips the memo and runs the search fresh.
+  }
+  const compute = async (): Promise<EpisodicSearchBundle> => {
+    const [summaryResult, messageResult, docResult] = await Promise.allSettled([
+      hybridSearchSummaries(dbHandle(), userText, {
+        limit: MAX_HITS,
+        excludeThreadId: currentThreadId,
+        embedQuery: getQueryEmbedding,
+        // Cosine scan off the main event loop when the scan worker is up.
+        semanticScan: scanSummariesOffThread
+      }),
+      searchMemoryHybrid(userText, {
+        limit: MAX_HITS * 4,
+        excludeThreadId: currentThreadId,
+        // Filtered before top-k, not after: assistant replies are longer (more
+        // chunks, more shots at the cosine gate) and otherwise consume the whole
+        // candidate budget even when strong user matches sit just past it.
+        roles: ['user'],
+        getQueryEmbedding,
+        timingSink: timings
+      }),
+      // Indexed connected-folder documents ride the same memoized query embed.
+      // Cheap no-op ([]) when nothing is indexed.
+      searchFolderDocs(userText, {
+        limit: MAX_DOC_HITS,
+        snippetChars: MAX_DOC_SNIPPET_CHARS,
+        embedQuery: getQueryEmbedding
+      })
+    ]);
+    return {
+      summaryHits: summaryResult.status === 'fulfilled' ? summaryResult.value : [],
+      rawUserHits: (messageResult.status === 'fulfilled' ? messageResult.value : []).filter((h) => h.role === 'user'),
+      docHits: docResult.status === 'fulfilled' ? docResult.value : []
+    };
+  };
+  return key ? episodicSearchMemo.get(key, compute) : compute();
+}
 
 /**
  * Memoized query-embed thunk. First call embeds `userText` (kind 'query' — the
@@ -327,7 +446,8 @@ async function chooseFacts(
   timings?: RecallTimings,
   factsGeneration = getFactsGeneration(),
   rr: FactRerankClient | null = null,
-  contact: string | null = null
+  contact: string | null = null,
+  rerankOpts?: RerankOptions
 ): Promise<{ facts: Fact[]; tier: FactTier }> {
   const all = getInjectableFacts(contact);
   const limit = Math.min(getMaxRelevantFacts(), rr?.maxFacts ?? Number.POSITIVE_INFINITY);
@@ -377,13 +497,15 @@ async function chooseFacts(
 
   let relevant: Fact[] | null = null;
   let tier: FactTier = 'none';
-  if (rr && pool.length > 0 && (await rr.available())) {
+  if (rr && pool.length > 0 && !rerankOpts?.signal?.aborted && (await rr.available())) {
     if (getFactsGeneration() !== factsGeneration) return { facts: [], tier: 'none' };
     const rrStart = Date.now();
     try {
       // Score the whole pool (topN = pool size): the floor decides how many
       // survive, not a preset count.
-      const ranked = await rr.rerank(userText, pool.map((f) => f.text), pool.length);
+      const ranked = rerankOpts
+        ? await rr.rerank(userText, pool.map((f) => f.text), pool.length, rerankOpts)
+        : await rr.rerank(userText, pool.map((f) => f.text), pool.length);
       // Stem GTE Memory's measured policy breaks equal-logit ties by fact id,
       // not by semantic/usage rank or a sensitivity-adjusted score.
       if (rr.factQuery) ranked.sort((a, b) => b.score - a.score || (pool[a.index]?.id ?? 0) - (pool[b.index]?.id ?? 0));
@@ -409,6 +531,10 @@ async function chooseFacts(
       tier = 'reranked';
       if (timings) timings.rerank = Date.now() - rrStart;
     } catch (error) {
+      if (rerankOpts?.signal?.aborted) {
+        // Stale draft prefetch cancelled by a newer draft or real turn: not a degrade.
+        return { facts: [], tier: 'none' };
+      }
       // The reranker is the precision stage, but a down/misconfigured one must
       // not cost the turn — fall through to the scale-free gates below. It had
       // already reported itself available, and the fallbacks it drops to admit
@@ -505,6 +631,8 @@ export interface BuildContextOptions {
    * to log so the distill pass can later cite them as fact evidence.
    */
   injectedDocs?: InjectedDocRef[];
+  /** Priority / cancellation forwarded to the reranker (e.g. draft prefetch). */
+  rerankOpts?: RerankOptions;
 }
 
 /**
@@ -519,77 +647,72 @@ export async function buildRecallContext(
   const timings = options.timings;
   const totalStart = Date.now();
   const factsGeneration = getFactsGeneration();
-  // One memoized query embedding per turn, shared by fact ranking and the
-  // episodic semantic leg — whichever needs it first pays the single embed.
-  const getQueryEmbedding = makeQueryEmbedder(userText, timings);
 
   const factReranker = options.factReranker !== undefined ? options.factReranker : await getFactRerankClient();
   const factQuery = factReranker?.factQuery?.(userText, options.previousUserMessages ?? []) ?? userText;
-  // Context belongs only to the fact trial. Episodes and folder documents keep
-  // the current-message embedding and query they used before Stem GTE Memory.
-  const getFactEmbedding = factQuery === userText ? getQueryEmbedding : makeQueryEmbedder(factQuery, timings);
+  // Embed `factQuery` and (when different, on turn 2+) `userText` together in
+  // one batch so episodic/summary/folder search never waits for a second embed
+  // after fact reranking finishes.
+  const { getQueryEmbedding, getFactEmbedding } = makeTurnQueryEmbedders(userText, factQuery, timings);
 
+  // Run the three independent legs concurrently — identical inputs, identical
+  // outputs, none waiting on another's cross-encoder round-trip:
+  //   1. durable facts (embed + cosine + lexical + GTE gate),
+  //   2. parent memories (starts as soon as factEmbedding resolves),
+  //   3. episodic summaries + raw user messages + indexed folder docs (memoized
+  //      across draft prefetch → Send, and running in scan-worker while GTE runs).
   const factsStart = Date.now();
-  let { facts, tier } = await chooseFacts(factQuery, getFactEmbedding, timings, factsGeneration, factReranker, options.contact ?? null);
+  const factsPromise = chooseFacts(
+    factQuery,
+    getFactEmbedding,
+    timings,
+    factsGeneration,
+    factReranker,
+    options.contact ?? null,
+    options.rerankOpts
+  );
+  const parentsPromise: Promise<ParentMemory[]> = getFactEmbedding().then((factEmbedding) =>
+    factEmbedding
+      ? chooseParentMemories({
+          query: factQuery,
+          queryVec: factEmbedding.vec,
+          model: factEmbedding.model,
+          client: factEmbedding.client,
+          rr: factReranker,
+          sensitiveMargin: SENSITIVE_RERANK_MARGIN,
+          factsGeneration,
+          rerankOpts: options.rerankOpts
+        })
+      : []
+  );
+  const factsStagePromise = Promise.all([factsPromise, parentsPromise]).then(([factResult, parentsResult]) => {
+    if (timings) timings.facts = Date.now() - factsStart;
+    return { factResult, parentsResult };
+  });
+
+  const searchStart = Date.now();
+  const searchPromise = runEpisodicAndDocSearch(
+    userText,
+    options.currentThreadId ?? null,
+    getQueryEmbedding,
+    timings,
+    options.rerankOpts?.signal
+  ).then((bundle) => {
+    if (timings) timings.search = Date.now() - searchStart;
+    return bundle;
+  });
+
+  const [{ factResult, parentsResult }, { summaryHits, rawUserHits, docHits }] = await Promise.all([
+    factsStagePromise,
+    searchPromise
+  ]);
+  let { facts, tier } = factResult;
+  let parents = parentsResult;
   if (factReranker?.modelId) log('recall', 'experimental fact selection', {
     model: factReranker.modelId, tier, selected: facts.length,
     contextual: factQuery !== userText
   });
-  // Parent memories (fact-groups.ts): broader memories over related facts,
-  // gated by the same cross-encoder. Memoized embed — no second query embed.
-  const factEmbedding = await getFactEmbedding();
-  let parents: ParentMemory[] = factEmbedding
-    ? await chooseParentMemories({
-        query: factQuery,
-        queryVec: factEmbedding.vec,
-        model: factEmbedding.model,
-        client: factEmbedding.client,
-        rr: factReranker,
-        sensitiveMargin: SENSITIVE_RERANK_MARGIN,
-        factsGeneration
-      })
-    : [];
-  if (timings) timings.facts = Date.now() - factsStart;
 
-  // Episodic recall, summaries first: rolling thread summaries carry what a
-  // conversation covered and decided, which raw message snippets lose. Threads
-  // without a summary yet (fresh install, backfill still running) degrade to
-  // the v2 top-3 raw user messages path — no regression mid-migration. Both
-  // legs always run, concurrently (they share the memoized query embed): when
-  // summaries land they are never allowed to fully mask the raw leg — a couple
-  // of strong hits from uncovered threads ride along (gates above).
-  const searchStart = Date.now();
-  const [summaryResult, messageResult, docResult] = await Promise.allSettled([
-    hybridSearchSummaries(dbHandle(), userText, {
-      limit: MAX_HITS,
-      excludeThreadId: options.currentThreadId ?? null,
-      embedQuery: getQueryEmbedding,
-      // Cosine scan off the main event loop when the scan worker is up.
-      semanticScan: scanSummariesOffThread
-    }),
-    searchMemoryHybrid(userText, {
-      limit: MAX_HITS * 4,
-      excludeThreadId: options.currentThreadId ?? null,
-      // Filtered before top-k, not after: assistant replies are longer (more
-      // chunks, more shots at the cosine gate) and otherwise consume the whole
-      // candidate budget even when strong user matches sit just past it.
-      roles: ['user'],
-      getQueryEmbedding,
-      timingSink: timings
-    }),
-    // Indexed connected-folder documents ride the same memoized query embed.
-    // Cheap no-op ([]) when nothing is indexed.
-    searchFolderDocs(userText, {
-      limit: MAX_DOC_HITS,
-      snippetChars: MAX_DOC_SNIPPET_CHARS,
-      embedQuery: getQueryEmbedding
-    })
-  ]);
-  // Episodic search must never break a turn — a failed leg degrades to no hits.
-  const summaryHits = summaryResult.status === 'fulfilled' ? summaryResult.value : [];
-  const docHits: FolderDocHit[] = docResult.status === 'fulfilled' ? docResult.value : [];
-  const rawUserHits = (messageResult.status === 'fulfilled' ? messageResult.value : [])
-    .filter((h) => h.role === 'user');
   const summaries = summaryHits.map((h) => ({
     date: formatDate(h.lastTs),
     summary: clip(h.text, MAX_SUMMARY_SNIPPET_CHARS)
@@ -602,7 +725,6 @@ export async function buildRecallContext(
         .filter((h) => !summaryThreads.has(h.threadId))
         .filter((h) => (h.cosine ?? 0) >= strongRawMinCosine || (h.ftsScore ?? 0) <= STRONG_RAW_MAX_BM25)
         .slice(0, MAX_EXTRA_RAW_HITS);
-  if (timings) timings.search = Date.now() - searchStart;
 
   // Episodic search above can outlive the fact-selection stage. Re-check at the
   // final serialization boundary so Clear Facts during that later await still

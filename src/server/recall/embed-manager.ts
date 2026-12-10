@@ -48,7 +48,14 @@ export interface EmbedWorkerManager {
   rerankStatus(): LocalRerankStatus;
   onRerankStatus(cb: (status: LocalRerankStatus) => void): () => void;
   /** Rerank via the worker. Queued while loading/downloading; rejects on error state. */
-  rerank(query: string, docs: string[], topN: number): Promise<RerankResult[]>;
+  rerank(
+    query: string,
+    docs: string[],
+    topN: number,
+    opts?: { priority?: 'turn' | 'prefetch'; signal?: AbortSignal }
+  ): Promise<RerankResult[]>;
+  /** Raise any queued/in-flight prefetch reranks to turn priority (shared with a live turn). */
+  promoteReranks?(): void;
   /** Reranker model switch or mode left 'local': reload the worker with the new set of models. */
   reconfigureRerank(spec: LocalRerankModelSpec | null): void;
   dispose(): void;
@@ -71,9 +78,14 @@ interface PendingRerank {
   query: string;
   docs: string[];
   topN: number;
+  priority: 'turn' | 'prefetch';
   resolve: (results: RerankResult[]) => void;
   reject: (err: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
+  cleanupAbort?: () => void;
+  /** Worker request id once dispatched (undefined while queued for load). */
+  id?: number;
+  /** When the caller asked, and the turn (if any) that is charged for the answer. */
   requestedAt: number;
   sink?: WorkerTimings;
 }
@@ -180,10 +192,14 @@ export function createEmbedWorkerManager(deps: {
     const err = new Error(message);
     for (const p of rerankInflight.values()) {
       if (p.timer) clearTimeout(p.timer);
+      p.cleanupAbort?.();
       p.reject(err);
     }
     rerankInflight.clear();
-    for (const p of rerankQueued.splice(0)) p.reject(err);
+    for (const p of rerankQueued.splice(0)) {
+      p.cleanupAbort?.();
+      p.reject(err);
+    }
   }
 
   function failAll(embedMessage: string, rerankMessage: string): void {
@@ -210,12 +226,17 @@ export function createEmbedWorkerManager(deps: {
   function sendRerank(p: PendingRerank): void {
     if (!transport) return;
     const id = nextId++;
+    p.id = id;
     rerankInflight.set(id, p);
     p.timer = setTimeout(() => {
       rerankInflight.delete(id);
+      p.cleanupAbort?.();
+      // Tell the worker to drop remaining pairs so a timed-out request does not
+      // keep burning cores behind the next turn.
+      transport?.send({ type: 'cancel-rerank', id });
       p.reject(new Error(`local reranker: timed out after ${rerankTimeoutMs}ms`));
     }, rerankTimeoutMs);
-    transport.send({ type: 'rerank', id, query: p.query, docs: p.docs, topN: p.topN });
+    transport.send({ type: 'rerank', id, query: p.query, docs: p.docs, topN: p.topN, priority: p.priority });
   }
 
   /**
@@ -282,9 +303,10 @@ export function createEmbedWorkerManager(deps: {
     }
     if (msg.type === 'rerank-result') {
       const p = rerankInflight.get(msg.id);
-      if (!p) return; // timed out already
+      if (!p) return; // timed out or cancelled already
       rerankInflight.delete(msg.id);
       if (p.timer) clearTimeout(p.timer);
+      p.cleanupAbort?.();
       noteWorkerRequest(p.sink, p.requestedAt, Date.now(), msg.stats);
       p.resolve(msg.results);
       return;
@@ -303,6 +325,7 @@ export function createEmbedWorkerManager(deps: {
       if (pr) {
         rerankInflight.delete(msg.id);
         if (pr.timer) clearTimeout(pr.timer);
+        pr.cleanupAbort?.();
         pr.reject(new Error(`local reranker: ${msg.message}`));
       }
     }
@@ -470,14 +493,60 @@ export function createEmbedWorkerManager(deps: {
       rerankListeners.add(cb);
       return () => rerankListeners.delete(cb);
     },
-    rerank(query, docs, topN) {
+    rerank(query, docs, topN, opts = {}) {
       return new Promise<RerankResult[]>((resolve, reject) => {
-        const p: PendingRerank = { query, docs, topN, resolve, reject, requestedAt: Date.now(), sink: currentWorkerTimings() };
+        const signal = opts.signal;
+        if (signal?.aborted) {
+          reject(new Error('local reranker: aborted'));
+          return;
+        }
+        const p: PendingRerank = {
+          query,
+          docs,
+          topN,
+          priority: opts.priority ?? 'turn',
+          resolve,
+          reject,
+          requestedAt: Date.now(),
+          sink: currentWorkerTimings()
+        };
+        if (signal) {
+          const onAbort = () => {
+            p.cleanupAbort?.();
+            if (p.id !== undefined) {
+              if (!rerankInflight.delete(p.id)) return;
+              if (p.timer) clearTimeout(p.timer);
+              transport?.send({ type: 'cancel-rerank', id: p.id });
+            } else {
+              const qi = rerankQueued.indexOf(p);
+              if (qi === -1) return;
+              rerankQueued.splice(qi, 1);
+            }
+            reject(new Error('local reranker: aborted'));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          p.cleanupAbort = () => {
+            signal.removeEventListener('abort', onAbort);
+            p.cleanupAbort = undefined;
+          };
+        }
         if (rrStatus.state === 'ready' && transport) sendRerank(p);
         else if (transport && (rrStatus.state === 'loading' || rrStatus.state === 'downloading'))
           rerankQueued.push(p);
-        else reject(new Error('local reranker: worker not running'));
+        else {
+          p.cleanupAbort?.();
+          reject(new Error('local reranker: worker not running'));
+        }
       });
+    },
+    promoteReranks() {
+      for (const p of rerankQueued) p.priority = 'turn';
+      for (const [id, p] of rerankInflight) {
+        if (p.priority !== 'turn') {
+          p.priority = 'turn';
+          transport?.send({ type: 'promote-rerank', id });
+        }
+      }
     },
     reconfigureRerank(target) {
       // Unlike an embed-model switch, the reranker can be swapped in place; a

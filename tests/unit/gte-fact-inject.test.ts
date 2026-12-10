@@ -92,8 +92,7 @@ describe('GTE fact injection isolation', () => {
     expect(selected.facts.map((fact) => fact.id)).toEqual([id]);
     expect(gte.rerank).toHaveBeenCalledWith(formatFactQuery(current, previous), [expect.any(String)], 1);
     expect(embed.embed.mock.calls).toEqual([
-      [[formatFactQuery(current, previous)], 'query'],
-      [[current], 'query']
+      [[formatFactQuery(current, previous), current], 'query']
     ]);
     expect(sinks.summaries).toHaveBeenCalledWith(expect.anything(), current, expect.objectContaining({ excludeThreadId: 'active' }));
     expect(sinks.messages).toHaveBeenCalledWith(current, expect.objectContaining({ excludeThreadId: 'active', roles: ['user'] }));

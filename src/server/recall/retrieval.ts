@@ -39,21 +39,67 @@ export function setRetrievalClients(clients: {
 export function retryFactRerank(): void { factRetry?.(); }
 
 /**
- * One-text query embeddings, remembered by model and exact text (result-memo.ts),
- * so a turn reuses the vector its draft already got. Passages and batches pass
- * straight through: their cost is background work, not a turn's wait.
+ * Query embeddings, remembered per `(model, exact text)` (result-memo.ts),
+ * so a turn reuses the vector its draft already got — and a 2-text query batch
+ * (`[factQuery, userText]` on turn 2+) reuses any already-cached text and
+ * embeds only the missing ones in a single call. Passages pass straight
+ * through: their cost is background work, not a turn's wait.
  */
 function rememberQueryEmbeddings(inner: EmbeddingsClient): EmbeddingsClient {
-  const vectors = createResultMemo<Float32Array[]>({ max: 200, ttlMs: 10 * 60_000 });
+  const vectors = createResultMemo<Float32Array>({ max: 200, ttlMs: 10 * 60_000 });
   return {
     available: () => inner.available(),
     modelId: () => inner.modelId(),
     async embed(...args) {
-      const [texts, kind] = args;
-      if (kind !== 'query' || texts.length !== 1) return inner.embed(...args);
+      const [texts, kind, opts] = args;
+      if (kind !== 'query' || texts.length === 0) return inner.embed(...args);
       const model = await inner.modelId();
       if (!model) return inner.embed(...args);
-      return vectors.get(memoKey(model, texts[0]), () => inner.embed(...args));
+      if (texts.length === 1) {
+        const vec = await vectors.get(memoKey(model, texts[0]), async () => {
+          const [v] = await (opts ? inner.embed(texts, kind, opts) : inner.embed(texts, kind));
+          if (!v) throw new Error('embeddings returned no vector');
+          return v;
+        });
+        return [vec];
+      }
+      const slots: Array<Promise<Float32Array>> = [];
+      const missing: string[] = [];
+      const missingKeys: string[] = [];
+      const fresh = new Map<string, Promise<Float32Array>>();
+      const waiting: Array<{ slot: number; resolve: (v: Float32Array) => void; reject: (err: unknown) => void }> = [];
+      for (const text of texts) {
+        const key = memoKey(model, text);
+        const known = vectors.peek(key) ?? fresh.get(key);
+        if (known) {
+          slots.push(known);
+          continue;
+        }
+        const slot = missing.length;
+        missing.push(text);
+        missingKeys.push(key);
+        const pending = new Promise<Float32Array>((resolve, reject) => {
+          waiting.push({ slot, resolve, reject });
+        });
+        fresh.set(key, pending);
+        slots.push(pending);
+      }
+      if (missing.length > 0) {
+        for (const key of missingKeys) vectors.set(key, fresh.get(key)!);
+        (opts ? inner.embed(missing, kind, opts) : inner.embed(missing, kind)).then(
+          (res) => {
+            for (const w of waiting) {
+              const v = res[w.slot];
+              if (!v) w.reject(new Error('embeddings returned no vector'));
+              else w.resolve(v);
+            }
+          },
+          (error: unknown) => {
+            for (const w of waiting) w.reject(error);
+          }
+        );
+      }
+      return Promise.all(slots);
     }
   };
 }

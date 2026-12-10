@@ -10,9 +10,22 @@ export interface RerankResult {
   score: number;
 }
 
+export interface RerankOptions {
+  /** 'turn' preempts 'prefetch' work in the local worker; defaults to 'turn'. */
+  priority?: 'turn' | 'prefetch';
+  /** Cancel remaining pairs if the caller no longer needs the result (e.g. stale prefetch). */
+  signal?: AbortSignal;
+}
+
 export interface RerankClient {
   /** Whether a usable (enabled + ready) backend is present right now. */
   available(): Promise<boolean>;
+  /**
+   * True when the backend scores every `(query, doc)` pair in its own forward
+   * pass (so sending several docs in one IPC call produces bit-identical scores
+   * to sending them one per call, without padding/quantization batch drift).
+   */
+  readonly scoresPairsIndependently?: boolean;
   /**
    * The raw-score floor below which this backend's scores mean "not relevant",
    * or null when the scale is unknowable. Ranking callers ignore this; only a
@@ -38,7 +51,7 @@ export interface RerankClient {
    * `index` refers into the input `docs`. Throws {@link RerankUnavailableError}
    * when unconfigured, or a plain Error on any transport/shape failure.
    */
-  rerank(query: string, docs: string[], topN: number): Promise<RerankResult[]>;
+  rerank(query: string, docs: string[], topN: number, opts?: RerankOptions): Promise<RerankResult[]>;
 }
 
 /** Thrown when the reranker is off or not ready — callers fall back. */

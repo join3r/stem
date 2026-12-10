@@ -25,7 +25,9 @@ export type WorkerInMessage =
   | { type: 'embed'; id: number; texts: string[]; kind: EmbedKind }
   | { type: 'cancel'; id: number }
   | { type: 'load-rerank'; spec: LocalRerankModelSpec; cacheDir: string }
-  | { type: 'rerank'; id: number; query: string; docs: string[]; topN: number }
+  | { type: 'rerank'; id: number; query: string; docs: string[]; topN: number; priority?: 'turn' | 'prefetch' }
+  | { type: 'cancel-rerank'; id: number }
+  | { type: 'promote-rerank'; id: number }
   | { type: 'dispose' };
 
 export type WorkerOutMessage =
@@ -185,27 +187,105 @@ function formatCausalRerankPair(instruct: string, query: string, doc: string): s
   return `${QWEN3_RERANK_PREFIX}<Instruct>: ${instruct}\n<Query>: ${query}\n<Document>: ${doc}${QWEN3_RERANK_SUFFIX}`;
 }
 
-// IPC requests may overlap. Keep the GTE working set bounded across requests,
-// as well as across the documents within a single request.
-let gteInferenceChain: Promise<void> = Promise.resolve();
-
 // One clock for every model run in this process, so a request can be told how
 // much of its time was its own runs and how much of that was shared (run-clock.ts).
 const runClock = createRunClock();
 
-function scoreGtePair(reranker: Reranker, query: string, doc: string, stats: RunStats): Promise<number> {
-  const run = gteInferenceChain.then(() =>
-    // Timed from its place in the chain, not from the call: the pairs ahead of
-    // it are this request's wait, not its run.
-    runClock.run(async () => {
-      const inputs = reranker.tokenizer([query], { text_pair: [doc], padding: true, truncation: false });
-      validateGtePairTokens(inputs.input_ids);
-      const { logits } = await reranker.model(inputs);
-      return readGteScalarScore(logits);
-    }, stats)
-  );
-  gteInferenceChain = run.then(() => undefined, () => undefined);
-  return run;
+// Single-pair GTE forward pass (no cross-pair batching: q8 dynamic quantization
+// shifts logits across mixed rows). Serialized by the priority queue below
+// (gteJobs) so a real turn's pairs preempt a draft prefetch at the very next
+// pair boundary (~30 ms) and cancelled/timed-out requests stop immediately.
+async function scoreGtePairOnce(reranker: Reranker, query: string, doc: string, stats: RunStats): Promise<number> {
+  return runClock.run(async () => {
+    const inputs = reranker.tokenizer([query], { text_pair: [doc], padding: true, truncation: false });
+    validateGtePairTokens(inputs.input_ids);
+    const { logits } = await reranker.model(inputs);
+    return readGteScalarScore(logits);
+  }, stats);
+}
+
+interface GteJob {
+  id: number;
+  priority: 'turn' | 'prefetch';
+  query: string;
+  docs: string[];
+  topN: number;
+  cursor: number;
+  scores: number[];
+  cancelled: boolean;
+  arrivedAt: number;
+  stats: RunStats;
+}
+
+const gteJobs: GteJob[] = [];
+let gtePumping = false;
+// Non-GTE (causal / classifier) rerank cancellations checked between batches/pairs.
+const cancelledReranks = new Set<number>();
+
+function pickGteJob(): GteJob | undefined {
+  return gteJobs.find((j) => !j.cancelled && j.priority === 'turn') ?? gteJobs.find((j) => !j.cancelled);
+}
+
+function removeGteJob(job: GteJob): void {
+  const idx = gteJobs.indexOf(job);
+  if (idx !== -1) gteJobs.splice(idx, 1);
+}
+
+async function pumpGteJobs(): Promise<void> {
+  if (gtePumping) return;
+  gtePumping = true;
+  try {
+    for (;;) {
+      const job = pickGteJob();
+      if (!job) return;
+      if (!reranker || reranker.scoring !== 'gte-scalar') {
+        removeGteJob(job);
+        if (!job.cancelled) post({ type: 'error', id: job.id, message: 'reranker not loaded' });
+        continue;
+      }
+      const doc = job.docs[job.cursor]!;
+      let score: number;
+      try {
+        score = await scoreGtePairOnce(reranker, job.query, doc, job.stats);
+      } catch (err) {
+        removeGteJob(job);
+        if (!job.cancelled) {
+          post({ type: 'error', id: job.id, message: err instanceof Error ? err.message : String(err) });
+        }
+        continue;
+      }
+      if (job.cancelled) {
+        removeGteJob(job);
+        continue;
+      }
+      job.scores.push(score);
+      job.cursor += 1;
+      if (job.cursor >= job.docs.length) {
+        removeGteJob(job);
+        const results = job.scores
+          .map((s, index) => ({ index, score: s }))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, job.topN);
+        post({ type: 'rerank-result', id: job.id, results, stats: finishRunStats(job.stats, job.arrivedAt, performance.now()) });
+      }
+    }
+  } finally {
+    gtePumping = false;
+  }
+}
+
+function cancelRerank(id: number): void {
+  cancelledReranks.add(id);
+  const job = gteJobs.find((j) => j.id === id);
+  if (job) {
+    job.cancelled = true;
+    removeGteJob(job);
+  }
+}
+
+function promoteRerank(id: number): void {
+  const job = gteJobs.find((j) => j.id === id);
+  if (job) job.priority = 'turn';
 }
 
 // Under Electron's utilityProcess this is the real parentPort. Under the
@@ -403,7 +483,7 @@ async function loadRerank(nextSpec: LocalRerankModelSpec, cacheDir: string): Pro
     if (isGte) gteModel = model;
     const next: Reranker = { tokenizer, model, scoring: nextSpec.scoring };
     if (isGte) {
-      await scoreGtePair(next, 'ping', 'pong', newRunStats());
+      await scoreGtePairOnce(next, 'ping', 'pong', newRunStats());
     } else if (nextSpec.scoring === 'causal-yes-no') {
       const enc = tokenizer as unknown as { encode?: (t: string) => number[] };
       next.yesId = enc.encode?.('yes')[0];
@@ -508,9 +588,35 @@ function embed(id: number, texts: string[], kind: EmbedKind): void {
   embedQueue.push({ id, kind, texts: applyPrefixes(spec, kind, texts) });
 }
 
-async function rerank(id: number, query: string, docs: string[], topN: number): Promise<void> {
+async function rerank(
+  id: number,
+  query: string,
+  docs: string[],
+  topN: number,
+  priority: 'turn' | 'prefetch' = 'turn'
+): Promise<void> {
   if (!reranker) {
     post({ type: 'error', id, message: 'reranker not loaded' });
+    return;
+  }
+  if (docs.length === 0) {
+    post({ type: 'rerank-result', id, results: [], stats: { runMs: 0, sharedMs: 0, waitMs: 0, spans: [] } });
+    return;
+  }
+  if (reranker.scoring === 'gte-scalar') {
+    gteJobs.push({
+      id,
+      priority,
+      query,
+      docs,
+      topN,
+      cursor: 0,
+      scores: [],
+      cancelled: false,
+      arrivedAt: performance.now(),
+      stats: newRunStats()
+    });
+    void pumpGteJobs();
     return;
   }
   const arrivedAt = performance.now();
@@ -520,10 +626,12 @@ async function rerank(id: number, query: string, docs: string[], topN: number): 
     // reason as embed(): attention allocation scales with batch · maxSeqLen².
     const scores: number[] = [];
     for (let i = 0; i < docs.length; i += RUN_BATCH) {
+      if (cancelledReranks.has(id)) {
+        cancelledReranks.delete(id);
+        return;
+      }
       const batch = docs.slice(i, i + RUN_BATCH);
-      if (reranker.scoring === 'gte-scalar') {
-        for (const doc of batch) scores.push(await scoreGtePair(reranker, query, doc, stats));
-      } else if (reranker.scoring === 'causal-yes-no') {
+      if (reranker.scoring === 'causal-yes-no') {
         // ONE PAIR PER FORWARD PASS, not an oversight: this ONNX export (GQA
         // fused) mis-attended across padding on transformers.js 3.8.1 — a
         // mixed-length batch shifted EVERY row's logits by whole logit units
@@ -534,6 +642,10 @@ async function rerank(id: number, query: string, docs: string[], topN: number): 
         // numbers at all; the bge notes document the same padding-drift class.
         const instruct = rerankSpec?.instruct ?? '';
         for (const doc of batch) {
+          if (cancelledReranks.has(id)) {
+            cancelledReranks.delete(id);
+            return;
+          }
           const model = reranker.model;
           const inputs = reranker.tokenizer([formatCausalRerankPair(instruct, query, doc)], {
             padding: true,
@@ -556,12 +668,14 @@ async function rerank(id: number, query: string, docs: string[], topN: number): 
         for (let row = 0; row < batch.length; row++) scores.push(logits.data[row]);
       }
     }
+    if (cancelledReranks.delete(id)) return;
     const results = scores
       .map((score, index) => ({ index, score }))
       .sort((a, b) => b.score - a.score)
       .slice(0, topN);
     post({ type: 'rerank-result', id, results, stats: finishRunStats(stats, arrivedAt, performance.now()) });
   } catch (err) {
+    if (cancelledReranks.delete(id)) return;
     post({ type: 'error', id, message: err instanceof Error ? err.message : String(err) });
   }
 }
@@ -573,6 +687,9 @@ async function dispose(): Promise<void> {
   // (std::terminate) in the terminal. A SIGTERM kill skips that teardown
   // entirely, so it can't abort.
   embedQueue.clear();
+  for (const j of gteJobs) j.cancelled = true;
+  gteJobs.length = 0;
+  cancelledReranks.clear();
   const pipe = extractor as unknown as { dispose?: () => Promise<void> } | null;
   extractor = null;
   const rr = reranker;
@@ -602,6 +719,8 @@ port.on('message', (e: { data: WorkerInMessage }) => {
   else if (msg.type === 'embed') embed(msg.id, msg.texts, msg.kind);
   else if (msg.type === 'cancel') embedQueue.cancel(msg.id);
   else if (msg.type === 'load-rerank') loadChain = loadChain.then(() => loadRerank(msg.spec, msg.cacheDir));
-  else if (msg.type === 'rerank') void rerank(msg.id, msg.query, msg.docs, msg.topN);
+  else if (msg.type === 'rerank') void rerank(msg.id, msg.query, msg.docs, msg.topN, msg.priority);
+  else if (msg.type === 'cancel-rerank') cancelRerank(msg.id);
+  else if (msg.type === 'promote-rerank') promoteRerank(msg.id);
   else if (msg.type === 'dispose') void dispose();
 });

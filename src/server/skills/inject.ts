@@ -1,7 +1,7 @@
 import { degrade } from '../degrade';
 import { getEmbeddingsClient, getSkillRerankClient } from '../recall/retrieval';
 import type { EmbeddingsClient } from '../recall/embeddings';
-import type { RerankClient } from '../recall/rerank';
+import type { RerankClient, RerankOptions } from '../recall/rerank';
 import { dot, magnitude } from '../recall/vector';
 import { ensureSkillExampleVectors, ensureSkillVectors, skillVectorText, type SkillEmbedder } from './vectors';
 import { readSkillExamples } from './examples';
@@ -245,6 +245,8 @@ export interface SelectSkillsOptions {
    * as it is without one.
    */
   pick?: SkillPicker | null;
+  /** Priority / cancellation forwarded to the reranker (e.g. draft prefetch). */
+  rerankOpts?: RerankOptions;
 }
 
 /**
@@ -379,7 +381,17 @@ async function rankSkills(
     // distinct prefixes and mixing them costs real similarity.
     [qVec] = await client.embed([query], 'query');
     if (!qVec) return indexAll(candidates);
-    const embedder: SkillEmbedder = { model, embed: (texts) => client.embed(texts, 'passage') };
+    // A turn is waiting on these vectors: small top-ups (newly saved/edited
+    // skills or their 4 example requests) must pass `{ urgent: true }`, just
+    // like recall/inject.ts and fact-groups.ts. Without it, scheduledEmbed
+    // sleeps out the 10-second query lull that the query embed one line above
+    // just started (observed on 9% of VPS turns, inflating interactive p95 to
+    // 12.9 s). A full library re-embed after a model switch (>32 texts) stays
+    // non-urgent so it yields to other queries.
+    const embedder: SkillEmbedder = {
+      model,
+      embed: (texts) => client.embed(texts, 'passage', texts.length <= 32 ? { urgent: true } : undefined)
+    };
     vectors = await ensureSkillVectors(candidates, embedder);
     if (examples.size > 0) exampleVectors = await ensureSkillExampleVectors(examples, embedder);
   } catch (error) {
@@ -432,11 +444,12 @@ async function rankSkills(
   let pickList: SkillRecordish[] = [];
   let pickMs: number | undefined;
   const pickStarted = Date.now();
-  const picking: Promise<string[] | null> | null = opts.pick && scored.length > 0
+  const picking: Promise<string[] | null> | null = opts.pick && scored.length > 0 && !opts.rerankOpts?.signal?.aborted
     ? (() => {
         pickList = scored.slice(0, PICK_SHORTLIST_SIZE).map((s) => s.record);
         return opts.pick(query, pickList.map((r) => ({ name: r.name, description: r.description })), maxInlined)
           .catch((error: unknown) => {
+            if (opts.rerankOpts?.signal?.aborted) return null;
             degrade('skills.pick', 'kept the cut without the model picker', error);
             return null;
           })
@@ -449,29 +462,69 @@ async function rankSkills(
       // (a model still preparing). Not an error — just not a cut we may make.
       const floor = opts.minRerankScore ?? (await rr.minRelevantScore?.()) ?? null;
       if (floor !== null && (await rr.available())) {
-        // One pair per call, NOT one batched call. A cross-encoder logit moves
-        // with the batch it was scored in — the same pair reads −7.890 alone
-        // and −8.289 in a batch of six, because padding to the batch's longest
-        // sequence leaks into the result. Ranking is indifferent to that;
-        // comparing against an absolute floor is not, and the drift is wider
-        // than the margin at the floor. Costs `shortlistSize` forward passes
-        // (~22 ms each) to make the score a property of the pair alone.
+        // One pair per forward pass — never a batched classifier forward pass,
+        // whose padding leaks across rows and shifts logits relative to the
+        // absolute floor. When the backend already guarantees single-pair
+        // forward passes (`scoresPairsIndependently`, i.e. Stem GTE Memory), we
+        // can hand all pairs over in ONE IPC call instead of 20 separate ones
+        // (same bit-identical scores, one cancel/priority handle).
         //
         // A skill with example requests is scored against its description AND
         // each example, keeping the best; that best-of score has its own floor.
         // The cut then compares margins over each skill's own floor, so a skill
         // still waiting for examples competes fairly with one that has them.
-        const scores = await Promise.all(
-          shortlist.map(async (s) => {
+        let scores: Array<{ slug: string; cosine: number; rerankScore: number | undefined }>;
+        if (rr.scoresPairsIndependently) {
+          const perSkill = shortlist.map((s) => {
             const own = exampleFloor === null ? [] : (examples.get(s.record.slug) ?? []);
             const docs = [skillVectorText(s.record), ...own.map((e) => `${s.record.name}\n${e}`)];
-            const raw = await Promise.all(docs.map(async (doc) => (await rr.rerank(query, [doc], 1))[0]?.score));
-            const valid = raw.filter((x): x is number => typeof x === 'number');
-            const best = valid.length ? Math.max(...valid) : undefined;
             const skillFloor = own.length && exampleFloor !== null ? exampleFloor : floor;
-            return { slug: s.record.slug, cosine: s.cosine, rerankScore: best === undefined ? undefined : best - skillFloor };
-          })
-        );
+            return { s, docs, skillFloor };
+          });
+          const flatDocs: string[] = [];
+          const ranges: Array<{ start: number; count: number }> = [];
+          for (const item of perSkill) {
+            ranges.push({ start: flatDocs.length, count: item.docs.length });
+            flatDocs.push(...item.docs);
+          }
+          const ranked = flatDocs.length
+            ? (opts.rerankOpts
+                ? await rr.rerank(query, flatDocs, flatDocs.length, opts.rerankOpts)
+                : await rr.rerank(query, flatDocs, flatDocs.length))
+            : [];
+          const byIndex = new Map(ranked.map((r) => [r.index, r.score]));
+          scores = perSkill.map((item, idx) => {
+            const { start, count } = ranges[idx]!;
+            let best: number | undefined;
+            for (let i = start; i < start + count; i++) {
+              const sc = byIndex.get(i);
+              if (typeof sc === 'number' && (best === undefined || sc > best)) best = sc;
+            }
+            return {
+              slug: item.s.record.slug,
+              cosine: item.s.cosine,
+              rerankScore: best === undefined ? undefined : best - item.skillFloor
+            };
+          });
+        } else {
+          scores = await Promise.all(
+            shortlist.map(async (s) => {
+              const own = exampleFloor === null ? [] : (examples.get(s.record.slug) ?? []);
+              const docs = [skillVectorText(s.record), ...own.map((e) => `${s.record.name}\n${e}`)];
+              const raw = await Promise.all(
+                docs.map(async (doc) =>
+                  (opts.rerankOpts
+                    ? await rr.rerank(query, [doc], 1, opts.rerankOpts)
+                    : await rr.rerank(query, [doc], 1))[0]?.score
+                )
+              );
+              const valid = raw.filter((x): x is number => typeof x === 'number');
+              const best = valid.length ? Math.max(...valid) : undefined;
+              const skillFloor = own.length && exampleFloor !== null ? exampleFloor : floor;
+              return { slug: s.record.slug, cosine: s.cosine, rerankScore: best === undefined ? undefined : best - skillFloor };
+            })
+          );
+        }
         cut = selectCut(scores, {
           strategy: 'rerank',
           maxInlined,
@@ -480,6 +533,10 @@ async function rankSkills(
         });
       }
     } catch (error) {
+      if (opts.rerankOpts?.signal?.aborted) {
+        // Stale prefetch cancelled by a newer draft or a real turn: not a degrade.
+        return indexAll(candidates);
+      }
       // Reranker down mid-turn: fall through to the cosine-only cut rather than
       // discarding a good embedding result. Worth saying, because the fallback
       // fires on more than half the negatives in the golden fixture and its

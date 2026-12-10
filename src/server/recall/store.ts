@@ -3580,6 +3580,28 @@ export class RecallStore {
     return Number.parseInt(this.getMeta(EPISODIC_GENERATION_KEY) ?? '0', 10) || 0;
   };
 
+  /**
+   * Cheap snapshot token for episodic tables (messages, summaries and their
+   * vectors), so short-lived draft-prefetch search memos invalidate the moment
+   * any new capture, summary or vector write lands.
+   */
+  getEpisodicStamp = (): string => {
+    const h = this.open();
+    const row = h
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM messages) AS mc,
+           (SELECT COALESCE(MAX(id), 0) FROM messages) AS mm,
+           (SELECT COUNT(*) FROM message_chunk_vectors) AS mcv,
+           (SELECT COUNT(*) FROM message_vectors) AS mv,
+           (SELECT COUNT(*) FROM summaries) AS sc,
+           (SELECT COALESCE(MAX(updated_at), 0) FROM summaries) AS su,
+           (SELECT COUNT(*) FROM summary_vectors) AS sv`
+      )
+      .get() as Record<string, number>;
+    return `${this.getEpisodicGeneration()}:${row.mc}:${row.mm}:${row.mcv}:${row.mv}:${row.sc}:${row.su}:${row.sv}`;
+  };
+
 
   /**
    * Wipe durable facts (Level 1) + the consolidation dirty-counter. Leaves the

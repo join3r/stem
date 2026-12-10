@@ -1,7 +1,7 @@
 import { parseWorkHistory, type HistoricalWorkRun } from '../mail/work-history';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { access, copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import {
   accessSync,
   constants as fsConstants,
@@ -76,8 +76,10 @@ import { getChatFormat, isChatPrivate, markTurnTainted, setChatFormat, setChatPr
 import { captureMemoryFromUserInput, isRecallEnabled } from '../workspace/memory';
 import { patchPerson } from '../workspace/people';
 import { buildRecallContext, RECALL_RULES, type RecallTimings } from '../recall/inject';
+import type { RerankOptions } from '../recall/rerank';
+import type { SkillSelection } from '../skills/inject';
 import { memoryTopicsContext } from '../recall/fact-groups';
-import { newWorkerTimings, withWorkerTimings } from '../recall/worker-timings';
+import { newWorkerTimings, withWorkerTimings, type WorkerTimings } from '../recall/worker-timings';
 import { userProfileContext } from '../recall/profile';
 import { buildPinsContext } from '../pins/context';
 import { getFactRerankClient } from '../recall/retrieval';
@@ -337,6 +339,70 @@ const RECENT_TURNS_KEPT = 3;
  * would silently freeze the feedback signal. A skill never injected returns
  * undefined and ranks exactly neutral.
  */
+/**
+ * Read the first `maxBytes` bytes of an append-only JSONL session file.
+ * Lets the exec safety judge defer disk reads until a turn actually invokes a
+ * guarded tool while still seeing the exact pre-prompt conversation snapshot
+ * even after `sendPrompt` has appended new entries to the file.
+ */
+async function readFilePrefix(path: string, maxBytes: number): Promise<string> {
+  if (maxBytes <= 0) return '';
+  const fh = await open(path, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    let offset = 0;
+    while (offset < maxBytes) {
+      const { bytesRead } = await fh.read(buf, offset, maxBytes - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return buf.subarray(0, offset).toString('utf8');
+  } finally {
+    await fh.close();
+  }
+}
+
+interface CompleteWorkerSlot {
+  readonly label: string;
+  worker: PiProcess | null;
+  modelKey: string | null;
+  thinking: string | null;
+  busy: boolean;
+  dirty: boolean;
+  reusable: boolean;
+  generation: number;
+  starting: Promise<PiProcess> | null;
+}
+
+function createCompleteSlot(label: string): CompleteWorkerSlot {
+  return {
+    label,
+    worker: null,
+    modelKey: null,
+    thinking: null,
+    busy: false,
+    dirty: false,
+    reusable: true,
+    generation: 0,
+    starting: null
+  };
+}
+
+interface EarlyNewChatPrep {
+  recallTimings: RecallTimings;
+  workerTimings: WorkerTimings;
+  skillsStart: number;
+  skillRecords: ReturnType<typeof listSkillRecords>;
+  skillSelection: Promise<{ selection: SkillSelection | null; error: unknown }>;
+  userSummary: string | null;
+  memoryTopics: string | null;
+  recallPromise: Promise<string | null> | null;
+  chosen: { facts: Fact[]; tier: FactTier; gateModel?: string | null };
+  flags: { privateDocsInjected?: boolean };
+  injectedDocs: InjectedDocRef[];
+  abort: () => void;
+}
+
 /** Largest session file prefetchTurn reads for a draft's history. */
 const DRAFT_HISTORY_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -820,27 +886,18 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   /** Memoized pi-web-access entry point: undefined = unresolved, null = absent. */
   private webAccessPath: string | null | undefined = undefined;
 
-  /** complete() uses a warm --no-session worker (+ cold fallback); cap concurrency. */
+  /** complete() uses warm --no-session workers (+ cold fallback); cap concurrency. */
   private static readonly MAX_COMPLETE_PROCS = 2;
   private completeActive = 0;
   /** Waiters for a free complete() slot; priority entries jump ahead of normal ones. */
   private completeWaiters: Array<{ priority: boolean; resolve: () => void }> = [];
-  /** Long-lived --no-session child for completes (judge / distill). */
-  private completeWorker: PiProcess | null = null;
-  /** `provider/modelId` last applied on the warm worker. */
-  private completeWorkerModelKey: string | null = null;
-  /** Reasoning level last applied on the warm worker; null = never set on this session. */
-  private completeWorkerThinking: string | null = null;
-  /** True while a complete() owns the warm worker. */
-  private completeWorkerBusy = false;
-  /** The worker has run a prompt, so its conversation must be cleared before the next. */
-  private completeWorkerDirty = false;
-  /** Cleared for good if pi ever refuses to reset the worker — cold spawns from then on. */
-  private completeWorkerReusable = true;
-  /** Bumped by every dispose, so a spawn still in flight knows it has been superseded. */
-  private completeWorkerGeneration = 0;
-  /** Coalesce concurrent ensureCompleteWorker() calls. */
-  private completeWorkerStarting: Promise<PiProcess> | null = null;
+  /** Long-lived --no-session child for background completes (distill / tidy / groups). */
+  private readonly completeSlot: CompleteWorkerSlot = createCompleteSlot('background');
+  /** Dedicated warm child for interactive priority completes (skillPick / exec judge) so distill never forces a cold spawn. */
+  private readonly priorityCompleteSlot: CompleteWorkerSlot = createCompleteSlot('priority');
+  /** @internal Compatibility accessor for the background slot's live process (tests/diagnostics). */
+  get completeWorker(): PiProcess | null { return this.completeSlot.worker; }
+  set completeWorker(proc: PiProcess | null) { this.completeSlot.worker = proc; }
 
   constructor(private readonly options: RuntimeOptions) {
     super();
@@ -1294,6 +1351,19 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       }
     };
     this.pendingStarts.set(turnId, token);
+    // Coordinate with any in-flight draft prefetch BEFORE worker acquisition so
+    // a stale draft stops burning GTE pairs immediately (≤30 ms) instead of
+    // queuing this real turn behind up to 48 stale pairs. If the sent text and
+    // thread match the active prefetch verbatim, keep it alive and detach it so
+    // a later draft cannot cancel our shared in-flight pairs.
+    this.reconcilePrefetchForTurn(input.threadId ?? null, input.input);
+    // For a brand-new interactive chat there is no prior session history and no
+    // excluded thread id: recall and skill matching depend on nothing in the pi
+    // worker, so start them right now in parallel with worker acquisition,
+    // spawn (ensureMs ~1.25 s on cold workers), newSession and model/effort RPCs.
+    const earlyPrep = !input.threadId && !input.mail && !input.scheduled
+      ? this.startNewChatPrep(input, isPrivate)
+      : null;
     try {
       // Acquisition can wait for pool capacity; a Stop clicked in that window
       // wins the race below the same way one clicked behind the gate does.
@@ -1303,6 +1373,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       const acquired = this.acquireWorker(input.threadId ?? null, input.persona?.id ?? null, format);
       const worker = await Promise.race([acquired, canceledAnswer.then(() => null)]);
       if (!worker || token.canceled) {
+        earlyPrep?.abort();
         // The acquisition (pending or already landed) still holds a reservation
         // the run below will never consume — give it back when it resolves, or
         // the worker counts as busy forever.
@@ -1315,7 +1386,10 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       claimed.worker = worker;
       const run = this.runLeased(worker, async (w) => {
       // Canceled while queued behind the worker's gate — the turn never touches pi.
-      if (token.canceled) return canceledResult;
+      if (token.canceled) {
+        earlyPrep?.abort();
+        return canceledResult;
+      }
       const startedAt = Date.now();
       if (input.persona) {
         // The role prompt is spawn-time state. A live child spawned with a
@@ -1383,8 +1457,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       const turn = newTurnContext(threadId, turnId);
       turn.startedAt = startedAt;
       turn.ensureMs = ensureMs;
-      turn.recall = {};
-      turn.workerTimings = newWorkerTimings();
+      turn.recall = earlyPrep?.recallTimings ?? {};
+      turn.workerTimings = earlyPrep?.workerTimings ?? newWorkerTimings();
       // Autonomous scheduled run: run_command's manual-approval tier is rejected
       // (nobody is present to answer the card) — see handleExecBridgeRequest.
       // Mail deliveries inherit the same nobody-is-watching semantics, with one
@@ -1422,16 +1496,35 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       if (input.persona?.recall === false || isPrivate) turn.noRecall = true;
       if (input.persona?.computer) turn.personaComputer = input.persona.computer;
       if (input.persona?.browser) turn.personaBrowser = input.persona.browser;
-      // "Ask about this window": the window's app servers stay loaded as real
-      // tools for the whole chat. Only its first turn carries the window, and a
-      // follow-up ("read the thread", "who wrote that?") needs them as much; a
-      // tool set that changed between turns would also miss the prompt cache.
+      // Run independent turn-setup reads concurrently (window app match,
+      // Settings → Features, memorize:false roots, and the pre-prompt session
+      // byte-offset snapshot for lazy exec-judge context).
+      const [windowServersResolved, settingsForTurn, privateRoots] = await Promise.all([
+        input.windowContext
+          ? mcpServersForAppName(
+              input.windowContext.app,
+              input.windowContext.bundleId,
+              input.persona?.mcpServers ?? null,
+              input.windowContext.url ?? null
+            )
+              // quiet: without the match the model still gets the window, just no pointer to its app's server.
+              .catch(() => [] as string[])
+          : Promise.resolve(null),
+        // quiet: readSettings answers coerced defaults rather than rejecting; a failure here leaves both tools off, with the "off for chats" refusal, which is the default anyway.
+        readSettings().catch(() => null),
+        // Folders connected memorize:false: if the assistant reads inside one this turn,
+        // we suppress capturing its reply into Recall (see onPiEvent / isCaptureSuppressed).
+        getPrivateRoots().catch((e) => {
+          // readStore() answers an empty registry rather than throwing, so what
+          // rejects here is canonicalizing a path. One folder that will not
+          // resolve empties the whole list, and an empty list taints nothing:
+          // every memorize:false folder read this turn goes into Recall.
+          degrade('pi.capture', 'captured the turn with no folder marked private', e);
+          return [] as string[];
+        })
+      ]);
       if (input.windowContext) {
-        const w = input.windowContext;
-        // quiet: without the match the model still gets the window, just no pointer to its app's server.
-        const servers = await mcpServersForAppName(w.app, w.bundleId, input.persona?.mcpServers ?? null, w.url ?? null).catch(
-          () => [] as string[]
-        );
+        const servers = windowServersResolved ?? [];
         if (servers.length) this.windowServers.set(threadId, servers);
         else this.windowServers.delete(threadId);
         turn.windowServers = servers;
@@ -1441,8 +1534,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       }
       // coding_agent / computer / browser: the persona's pins, or for a chat
       // run as no persona, Settings → Features.
-      // quiet: readSettings answers coerced defaults rather than rejecting; a failure here leaves both tools off, with the "off for chats" refusal, which is the default anyway.
-      const chatFeatures = (await readSettings().catch(() => null))?.chatFeatures ?? {
+      const chatFeatures = settingsForTurn?.chatFeatures ?? {
         coding: { allow: false, target: null },
         computer: { allow: false, target: null },
         browser: { allow: false, target: null }
@@ -1468,23 +1560,15 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       // user's ChatGPT sign-in; a code persona is a relay and never gets it.
       const imageGen = await this.imageGenGrant(chatFeatures.images, !!turn.personaHarness);
       // The exec safety judge classifies commands relative to this request.
+      // New interactive chats have no prior session file (and calling
+      // resolveSessionFile on an unwritten session used to trigger a full
+      // scanSessions() walk!). Existing interactive chats capture only the
+      // pre-prompt byte offset of the append-only .jsonl file here (~0.05 ms)
+      // and parse lazily if a guarded tool actually runs. Mail/scheduled turns
+      // load in parallel with buildMessage so they never block pre-send.
       turn.userText = input.input;
-      turn.judge = await this.judgeContextFor(threadId, input).catch((e) => {
-        // The judge still runs, on the message that started this turn: what it
-        // loses is the earlier conversation, which only ever widens what passes.
-        degrade('exec.judge', 'judged this turn without the earlier conversation', e);
-        return { userWords: input.mail || input.scheduled ? [] : capUserWords([input.input]), actions: [] };
-      });
-      // Folders connected memorize:false: if the assistant reads inside one this turn,
-      // we suppress capturing its reply into Recall (see onPiEvent / isCaptureSuppressed).
-      turn.privateRoots = await getPrivateRoots().catch((e) => {
-        // readStore() answers an empty registry rather than throwing, so what
-        // rejects here is canonicalizing a path. One folder that will not
-        // resolve empties the whole list, and an empty list taints nothing:
-        // every memorize:false folder read this turn goes into Recall.
-        degrade('pi.capture', 'captured the turn with no folder marked private', e);
-        return [];
-      });
+      await this.attachJudgeContext(turn, threadId, input, isNewThread);
+      turn.privateRoots = privateRoots;
       w.currentTurn = turn;
       w.skillsRevAtTurnStart = this.readSkillsRev();
       w.gate.claimTurn();
@@ -1492,82 +1576,59 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       // The prompt's resolved pictures, kept for the held-back user capture below.
       let promptImages: PiImageContent[] = [];
       try {
-        // Gate native web search for THIS turn (surfaces sharing one process
-        // can't be told apart by the bridge — we set the gate just before the
-        // prompt, in THIS worker's own gate directory so a concurrent turn on
-        // another worker can't flip it). Both gates fail the turn rather than
-        // degrading it. The bridge reads the FILE, not these arguments, so a
-        // write that does not land leaves whatever this worker's previous turn
-        // wrote — routinely another context's setting. Running anyway means
-        // search on for a turn the user turned it off in, or the wrong service
-        // tier, which is billed. Refusing is visible and costs one retry.
-        await writeNativeSearchGate(input.webSearch ?? true, w.gateDir).catch((e) => {
-          degrade('pi.gates', 'refused the turn rather than run it on the previous web-search setting', e);
-          throw new Error(`Could not set this turn's web-search mode: ${e instanceof Error ? e.message : String(e)}`);
-        });
-        await writeServiceTierGate(input.serviceTier ?? null, w.gateDir).catch((e) => {
-          degrade('pi.gates', 'refused the turn rather than run it on the previous service tier', e);
-          throw new Error(`Could not set this turn's service tier: ${e instanceof Error ? e.message : String(e)}`);
-        });
-        // Same strictness for the turn-context gate: running a mail delivery on
-        // a stale "live chat" value raises approval cards nobody is watching,
-        // and the inverse silently muzzles the instructions tool in a real chat.
-        await writeTurnContextGate(
-          {
-            mail: turn.isMail === true,
-            scheduled: turn.isScheduled === true,
-            // coding_agent: a code persona's pin in every kind of turn, or a
-            // chat run as no persona when Settings → Features allows it. The
-            // tool reads this to refuse up front — with the reason, so the
-            // model can tell the user — instead of wasting a round-trip on the
-            // bridge's refusal (which stays the boundary). `codingChoose` is
-            // the model-chooses mode: the tool's agent/device arguments count.
-            coding: !!turn.codingGrant,
-            codingChoose: turn.codingGrant?.kind === 'chat' && turn.codingGrant.target === null,
-            codingRefusal: turn.codingRefusal ?? null,
-            // Same rule for the `computer` tool.
-            computer: !!turn.computerGrant,
-            computerChoose: turn.computerGrant?.kind === 'chat' && turn.computerGrant.device === null,
-            computerRefusal: turn.computerRefusal ?? null,
-            // And for the `browser` tool.
-            browser: !!turn.browserGrant,
-            browserChoose: turn.browserGrant?.kind === 'chat' && turn.browserGrant.device === null,
-            browserRefusal: turn.browserRefusal ?? null,
-            // Mirrors buildMessage's recall gate: a recall-off persona (or a
-            // private chat) gets neither the injected block nor the search
-            // tools that would reproduce it on demand.
-            recall: input.persona?.recall !== false && !isPrivate,
-            // A code persona is a relay: the harness does the work AND the
-            // verification, so the persona's own read/grep/run_command/MCP
-            // tools are off for the turn (codeRelayRefusal in the extension).
-            relay: !!turn.personaHarness,
-            external: turn.external === true,
-            contact: turn.external ? input.mail?.external?.address ?? null : null,
-            imageGen: imageGen.ok && !turn.external,
-            imageGenRefusal: imageGen.ok ? null : imageGen.refusal,
-            // The persona's MCP allowlist; buildMessage filters the catalog
-            // from the same list, so the model never hears of a server the
-            // bridge would refuse. A no-persona chat sees everything.
-            mcpServers: input.persona?.mcpServers ?? null,
-            // Servers whose tools are loaded directly rather than behind
-            // find_tools: the window's app servers (see windowServers).
-            directMcp: turn.external || turn.personaHarness ? [] : (turn.windowServers ?? [])
-          },
-          w.gateDir
-        ).catch(
-          (e) => {
+        // Gate native web search, service tier and turn context for THIS turn
+        // in parallel (each writes its own file in this worker's gate dir).
+        // All three fail the turn rather than degrading it: a stale file would
+        // silently run on the previous turn's setting.
+        await Promise.all([
+          writeNativeSearchGate(input.webSearch ?? true, w.gateDir).catch((e) => {
+            degrade('pi.gates', 'refused the turn rather than run it on the previous web-search setting', e);
+            throw new Error(`Could not set this turn's web-search mode: ${e instanceof Error ? e.message : String(e)}`);
+          }),
+          writeServiceTierGate(input.serviceTier ?? null, w.gateDir).catch((e) => {
+            degrade('pi.gates', 'refused the turn rather than run it on the previous service tier', e);
+            throw new Error(`Could not set this turn's service tier: ${e instanceof Error ? e.message : String(e)}`);
+          }),
+          writeTurnContextGate(
+            {
+              mail: turn.isMail === true,
+              scheduled: turn.isScheduled === true,
+              coding: !!turn.codingGrant,
+              codingChoose: turn.codingGrant?.kind === 'chat' && turn.codingGrant.target === null,
+              codingRefusal: turn.codingRefusal ?? null,
+              computer: !!turn.computerGrant,
+              computerChoose: turn.computerGrant?.kind === 'chat' && turn.computerGrant.device === null,
+              computerRefusal: turn.computerRefusal ?? null,
+              browser: !!turn.browserGrant,
+              browserChoose: turn.browserGrant?.kind === 'chat' && turn.browserGrant.device === null,
+              browserRefusal: turn.browserRefusal ?? null,
+              recall: input.persona?.recall !== false && !isPrivate,
+              relay: !!turn.personaHarness,
+              external: turn.external === true,
+              contact: turn.external ? input.mail?.external?.address ?? null : null,
+              imageGen: imageGen.ok && !turn.external,
+              imageGenRefusal: imageGen.ok ? null : imageGen.refusal,
+              mcpServers: input.persona?.mcpServers ?? null,
+              directMcp: turn.external || turn.personaHarness ? [] : (turn.windowServers ?? [])
+            },
+            w.gateDir
+          ).catch((e) => {
             degrade('pi.gates', "refused the turn rather than run it on the previous turn's context kind", e);
             throw new Error(`Could not set this turn's context: ${e instanceof Error ? e.message : String(e)}`);
-          }
-        );
+          })
+        ]);
 
         const buildStart = Date.now();
-        const { message, images } = await this.buildMessage(input, threadId, turn, turnId, w);
+        const { message, images } = await this.buildMessage(input, threadId, turn, turnId, w, {
+          isNewThread,
+          earlyNewChatPrep: earlyPrep ?? undefined
+        });
         promptImages = images;
         turn.buildMs = Date.now() - buildStart;
         // Canceled while the prompt was being prepared (gates, recall build) —
         // abandon before pi sees anything. finishTurn drops the claim taken above.
         if (token.canceled) {
+          earlyPrep?.abort();
           this.finishTurn(w);
           return canceledResult;
         }
@@ -1578,6 +1639,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         turn.lastEventAt = turn.promptSentAt;
         await this.sendPrompt(w, message, images);
       } catch (e) {
+        earlyPrep?.abort();
         this.finishTurn(w);
         throw e;
       }
@@ -2098,6 +2160,91 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
    * fails throws: an unreadable record never counts as "nothing private".
    */
   /**
+   * Attach the turn's safety-judge context without blocking pre-send on reading
+   * multi-megabyte session transcripts:
+   * - Brand-new interactive chat: no prior session exists on disk yet — build
+   *   synchronously in 0 ms (avoiding a resolveSessionFile → scanSessions walk!).
+   * - Existing interactive chat: record only the pre-prompt byte length of the
+   *   append-only `.jsonl` file (~0.05 ms) and read/parse `0..maxBytes` lazily
+   *   on the first guarded tool call (`resolveTurnJudge`), preserving the exact
+   *   pre-prompt snapshot even after `sendPrompt` appends new lines.
+   * - Mail / scheduled turn: start `judgeContextFor` in parallel with
+   *   `buildMessage` so it never adds pre-send wall time while still reading
+   *   the entry-time mail store snapshot.
+   */
+  private async attachJudgeContext(
+    turn: TurnContext,
+    threadId: string,
+    input: StartTurnInput,
+    isNewThread: boolean
+  ): Promise<void> {
+    if (!input.mail && !input.scheduled) {
+      if (isNewThread) {
+        turn.judge = { userWords: capUserWords([input.input]), actions: [], reply: input.input };
+        return;
+      }
+      const fallback = (): JudgeContext => ({
+        userWords: capUserWords([input.input]),
+        actions: [],
+        reply: input.input
+      });
+      const cached = this.sessionFiles.get(threadId);
+      const file = cached && (await this.fileExists(cached))
+        ? cached
+        : await this.resolveSessionFile(threadId).catch((e) => {
+            degrade('exec.judge', 'judged this turn without the earlier conversation', e);
+            return null;
+          });
+      if (!file) {
+        turn.judge = fallback();
+        return;
+      }
+      let snapBytes: number | null = null;
+      try {
+        snapBytes = (await stat(file)).size;
+      } catch (e) {
+        degrade('exec.judge', 'judged this turn without the earlier conversation', e);
+        turn.judge = fallback();
+        return;
+      }
+      let pending: Promise<JudgeContext> | null = null;
+      turn.judgeLoader = () => {
+        pending ??= (async () => {
+          try {
+            const raw = await readFilePrefix(file, snapBytes!);
+            const parsed = parseJudgeSession(raw, { cleanUser: (content) => this.contentToParts(content).text });
+            return {
+              userWords: capUserWords([...parsed.userWords, input.input]),
+              actions: capActions(parsed.actions),
+              reply: input.input
+            };
+          } catch (e) {
+            degrade('exec.judge', 'judged this turn without the earlier conversation', e);
+            return fallback();
+          }
+        })();
+        return pending;
+      };
+      return;
+    }
+    const eager = this.judgeContextFor(threadId, input).catch((e) => {
+      degrade('exec.judge', 'judged this turn without the earlier conversation', e);
+      return { userWords: [], actions: [] };
+    });
+    turn.judgeLoader = () => eager;
+  }
+
+  /** Materialize `turn.judge` on demand (and cache it on the live turn for subsequent tool calls). */
+  private async resolveTurnJudge(turn: TurnContext): Promise<JudgeContext | undefined> {
+    if (turn.judge) return turn.judge;
+    if (!turn.judgeLoader) return undefined;
+    const loaded = await turn.judgeLoader();
+    turn.judge = loaded;
+    turn.judgeLoader = undefined;
+    return loaded;
+  }
+
+  /**
    * The user's own words and the agent's commands the safety judge reads for a
    * turn starting now (exec/judge-context.ts). A chat: its session file, plus
    * the message starting this turn (pi has not written it yet). A mail
@@ -2186,23 +2333,35 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   // call. Only answers are kept; a timeout or error is asked again.
   private readonly pickAnswers = createResultMemo<string>({ max: 100, ttlMs: 10 * 60_000 });
 
-  private skillPicker(): SkillPicker {
+  private skillPicker(signal?: AbortSignal): SkillPicker {
     return completionSkillPicker(
       async (prompt) => {
+        if (signal?.aborted) throw new Error('skill picker: aborted');
         const run = await backgroundRunOf('skillPick', () => ({ model: null, effort: null }));
-        return this.pickAnswers.get(memoKey(run.model, run.effort, prompt), () => this.askSkillPicker(prompt, run));
+        if (signal?.aborted) throw new Error('skill picker: aborted');
+        return this.pickAnswers.get(memoKey(run.model, run.effort, prompt), () => this.askSkillPicker(prompt, run, signal));
       },
-      (error) => degrade('skills.pick', 'chose skills with the cross-encoder alone', error)
+      (error) => {
+        if (signal?.aborted) return;
+        degrade('skills.pick', 'chose skills with the cross-encoder alone', error);
+      }
     );
   }
 
   private async askSkillPicker(
     prompt: string,
-    run: Awaited<ReturnType<typeof backgroundRunOf>>
+    run: Awaited<ReturnType<typeof backgroundRunOf>>,
+    signal?: AbortSignal
   ): Promise<string> {
+    if (signal?.aborted) throw new Error('skill picker: aborted');
     let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`no answer within ${SKILL_PICK_DEADLINE_MS} ms`)), SKILL_PICK_DEADLINE_MS);
+      if (signal) {
+        onAbort = () => reject(new Error('skill picker: aborted'));
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
     });
     try {
       return await Promise.race([
@@ -2211,6 +2370,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       ]);
     } finally {
       clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -2260,6 +2420,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       model?: string | null;
       effort?: string | null;
       timeoutMs?: number;
+      priority?: boolean;
       images?: Array<{ data: string; mimeType: string }>;
     }
   ): Promise<string> {
@@ -2273,52 +2434,78 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       : await this.resolveDefaultModel();
     const effort = opts?.effort ?? null;
 
-    // Prefer the warm worker when idle; if busy, hardened cold spawn so distill
-    // + judge can still run concurrently under MAX_COMPLETE_PROCS.
-    if (this.completeWorkerReusable && !this.completeWorkerBusy) {
-      this.completeWorkerBusy = true;
+    const preferredSlot = opts?.priority === true
+      ? (this.priorityCompleteSlot.reusable && !this.priorityCompleteSlot.busy
+          ? this.priorityCompleteSlot
+          : this.completeSlot.reusable && !this.completeSlot.busy
+            ? this.completeSlot
+            : null)
+      : (this.completeSlot.reusable && !this.completeSlot.busy ? this.completeSlot : null);
+
+    // Prefer a warm worker when idle: background passes use `completeSlot`,
+    // while interactive `priority: true` calls (skillPick, exec judge) have
+    // their own `priorityCompleteSlot` so distill never forces a cold pi spawn
+    // or model thrashing.
+    if (preferredSlot) {
+      return await this.runOnCompleteSlot(preferredSlot, pi, prompt, provider, modelId, timeoutMs, effort, images);
+    }
+
+    return await this.completeCold(pi, prompt, provider, modelId, timeoutMs, effort, images);
+  }
+
+  private async runOnCompleteSlot(
+    slot: CompleteWorkerSlot,
+    pi: PiInvocation,
+    prompt: string,
+    provider: string,
+    modelId: string,
+    timeoutMs: number,
+    effort: string | null,
+    images?: Array<{ data: string; mimeType: string }>
+  ): Promise<string> {
+    slot.busy = true;
+      let succeeded = false;
       try {
-        const worker = await this.ensureCompleteWorker(provider, modelId);
-        if (this.completeWorkerDirty) {
+        const worker = await this.ensureCompleteSlot(slot, provider, modelId);
+        if (slot.dirty) {
           try {
             await resetCompleteConversation(worker);
           } catch (e) {
             // Correctness over warmth. A worker we cannot clear would feed the
             // last prompt into this one, so retire it and stop warm-starting —
             // that is exactly the throwaway-per-call behaviour this replaced.
-            this.completeWorkerReusable = false;
-            await this.disposeCompleteWorker();
+            slot.reusable = false;
+            await this.disposeCompleteSlot(slot);
             log('pi.complete', 'complete worker will not reset — falling back to cold spawns', {
+              slot: slot.label,
               error: e instanceof Error ? e.message : String(e)
             });
             return await this.completeCold(pi, prompt, provider, modelId, timeoutMs, effort, images);
           }
-          this.completeWorkerDirty = false;
+          slot.dirty = false;
           // new_session drops the model selection along with the conversation,
           // and the thinking level rides on the same session.
-          this.completeWorkerModelKey = null;
-          this.completeWorkerThinking = null;
+          slot.modelKey = null;
+          slot.thinking = null;
         }
-        this.completeWorkerModelKey = await ensureCompleteModel(
-          worker,
-          provider,
-          modelId,
-          this.completeWorkerModelKey
-        );
-        this.completeWorkerThinking = await ensureCompleteThinking(worker, effort, this.completeWorkerThinking);
-        this.completeWorkerDirty = true;
-        return await promptComplete(worker, prompt, timeoutMs, ({ timeoutMs: ms }) => {
+        slot.modelKey = await ensureCompleteModel(worker, provider, modelId, slot.modelKey);
+        slot.thinking = await ensureCompleteThinking(worker, effort, slot.thinking);
+        slot.dirty = true;
+        const answer = await promptComplete(worker, prompt, timeoutMs, ({ timeoutMs: ms }) => {
           log('pi.complete', 'one-shot completion timed out', { timeoutMs: ms, provider, model: modelId });
         }, images);
+        succeeded = true;
+        return answer;
       } catch (e) {
         // Retire the worker whatever went wrong. A timeout or a rejected prompt
         // leaves pi mid-turn on a process we cannot clear, and prompting it
         // again just collects "Agent is already processing" from then on — one
         // slow judge would otherwise put an approval card in front of every
         // command until the app restarted.
-        const died = !this.completeWorker?.running;
-        await this.disposeCompleteWorker();
+        const died = !slot.worker?.running;
+        await this.disposeCompleteSlot(slot);
         log('pi.complete', 'warm worker failed — retired', {
+          slot: slot.label,
           error: e instanceof Error ? e.message : String(e),
           died
         });
@@ -2327,11 +2514,33 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         if (died) return await this.completeCold(pi, prompt, provider, modelId, timeoutMs, effort, images);
         throw e;
       } finally {
-        this.completeWorkerBusy = false;
+        slot.busy = false;
+        // Pre-reset the priority slot right after answering (off the critical
+        // path) so the next skillPick/judge call starts on a clean session with
+        // the same model/effort already applied and pays 0 setup RPCs.
+        if (succeeded && slot === this.priorityCompleteSlot && slot.dirty && slot.worker?.running) {
+          const worker = slot.worker;
+          const gen = slot.generation;
+          setImmediate(() => {
+            if (slot.busy || slot.generation !== gen || !slot.dirty || slot.worker !== worker || !worker.running) return;
+            slot.busy = true;
+            void (async () => {
+              try {
+                await resetCompleteConversation(worker);
+                slot.dirty = false;
+                slot.modelKey = null;
+                slot.thinking = null;
+                slot.modelKey = await ensureCompleteModel(worker, provider, modelId, null);
+                slot.thinking = await ensureCompleteThinking(worker, effort, null);
+              } catch {
+                // quiet: if pre-reset fails, the next foreground call resets or retires normally.
+              } finally {
+                slot.busy = false;
+              }
+            })();
+          });
+        }
       }
-    }
-
-    return await this.completeCold(pi, prompt, provider, modelId, timeoutMs, effort, images);
   }
 
   private async completeCold(
@@ -2364,19 +2573,23 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   }
 
   /**
-   * Ensure the warm --no-session complete worker is up (get_state succeeded).
+   * Ensure a warm --no-session complete worker is up (get_state succeeded).
    * Spawns with the requested model on first create.
    */
   private async ensureCompleteWorker(provider?: string, modelId?: string): Promise<PiProcess> {
-    if (this.completeWorker?.running) return this.completeWorker;
-    if (this.completeWorkerStarting) return this.completeWorkerStarting;
+    return this.ensureCompleteSlot(this.completeSlot, provider, modelId);
+  }
 
-    this.completeWorkerStarting = (async () => {
+  private async ensureCompleteSlot(slot: CompleteWorkerSlot, provider?: string, modelId?: string): Promise<PiProcess> {
+    if (slot.worker?.running) return slot.worker;
+    if (slot.starting) return slot.starting;
+
+    slot.starting = (async () => {
       // prewarm() starts this in the background, so a quit during startup can
       // dispose "the worker" while this spawn is still in flight. Without the
       // generation check the assignment below would resurrect it and leak a pi
       // child past shutdown.
-      const generation = this.completeWorkerGeneration;
+      const generation = slot.generation;
       const pi = await resolvePi();
       if (!pi) throw new Error('The pi backend could not be located.');
       await this.ensurePiHome();
@@ -2391,47 +2604,54 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         provider: resolved.provider,
         modelId: resolved.modelId
       });
-      if (generation !== this.completeWorkerGeneration) {
+      if (generation !== slot.generation) {
         // quiet: the SIGKILL backstop inside dispose() is what stops this child
         // outliving the shutdown; a rejection would mean the kill itself failed,
         // and there is no second lever here to pull.
         void child.dispose().catch(() => {});
         throw new Error('The complete worker was shut down while starting.');
       }
-      this.completeWorker = child;
-      this.completeWorkerModelKey = `${resolved.provider}/${resolved.modelId}`;
-      this.completeWorkerThinking = null;
-      this.completeWorkerDirty = false;
+      slot.worker = child;
+      slot.modelKey = `${resolved.provider}/${resolved.modelId}`;
+      slot.thinking = null;
+      slot.dirty = false;
       child.on('exit', () => {
-        if (this.completeWorker === child) {
-          this.completeWorker = null;
-          this.completeWorkerModelKey = null;
-          this.completeWorkerThinking = null;
-          this.completeWorkerDirty = false;
+        if (slot.worker === child) {
+          slot.worker = null;
+          slot.modelKey = null;
+          slot.thinking = null;
+          slot.dirty = false;
         }
       });
-      log('pi.complete', 'warm complete worker ready', { model: this.completeWorkerModelKey });
+      log('pi.complete', 'warm complete worker ready', { slot: slot.label, model: slot.modelKey });
       return child;
     })();
 
     try {
-      return await this.completeWorkerStarting;
+      return await slot.starting;
     } finally {
-      this.completeWorkerStarting = null;
+      slot.starting = null;
     }
   }
 
-  private async disposeCompleteWorker(): Promise<void> {
-    const worker = this.completeWorker;
-    this.completeWorkerGeneration += 1;
-    this.completeWorker = null;
-    this.completeWorkerModelKey = null;
-    this.completeWorkerThinking = null;
-    this.completeWorkerStarting = null;
-    this.completeWorkerDirty = false;
+  private async disposeCompleteSlot(slot: CompleteWorkerSlot): Promise<void> {
+    const worker = slot.worker;
+    slot.generation += 1;
+    slot.worker = null;
+    slot.modelKey = null;
+    slot.thinking = null;
+    slot.starting = null;
+    slot.dirty = false;
     // quiet: the fields above are already cleared, so this worker is
     // unreachable either way, and dispose() kills rather than asks.
     if (worker) await worker.dispose().catch(() => undefined);
+  }
+
+  private async disposeCompleteWorker(): Promise<void> {
+    await Promise.all([
+      this.disposeCompleteSlot(this.completeSlot),
+      this.disposeCompleteSlot(this.priorityCompleteSlot)
+    ]);
   }
 
   // ---- thread CRUD ----
@@ -3361,6 +3581,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
             worker.currentModel = currentModel;
           }
         }
+        const judgeContext = turn ? await this.resolveTurnJudge(turn) : undefined;
         const result = await bridge.handleExecRequest({
           command: req.command ?? '',
           cwd: typeof req.cwd === 'string' && req.cwd.trim() ? req.cwd : undefined,
@@ -3373,7 +3594,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
           turnId: turn?.turnId,
           isScheduled: turn?.isScheduled === true,
           userText: turn?.userText,
-          judgeContext: turn?.judge,
+          judgeContext,
           currentModel
         });
         // Refused ones too, marked: Stem's own record of a refusal lets the judge
@@ -3475,7 +3696,10 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
         // The judge reads what this turn wrote, so it can let the agent delete
         // its own files later in the same turn.
         const saved = result.ok ? savedFilesAction(result.written) : undefined;
-        if (saved && turn.judge) turn.judge = { ...turn.judge, actions: capActions([...turn.judge.actions, saved]) };
+        if (saved) {
+          const judge = await this.resolveTurnJudge(turn);
+          if (judge) turn.judge = { ...judge, actions: capActions([...judge.actions, saved]) };
+        }
         respond(result);
       } catch (e) {
         respond({ ok: false, error: e instanceof Error ? e.message : String(e) });
@@ -3604,6 +3828,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
             });
           }
         }
+        const harnessJudge = turn ? await this.resolveTurnJudge(turn) : undefined;
         const result = await bridge.handleHarnessRequest({
           agent,
           prompt: req.prompt ?? '',
@@ -3617,7 +3842,7 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
           threadId: turn?.threadId ?? '',
           isScheduled: turn?.isScheduled === true,
           isMail: turn?.isMail === true,
-          ...(turn?.judge ? { judgeContext: turn.judge } : {})
+          ...(harnessJudge ? { judgeContext: harnessJudge } : {})
         });
         if (this.parkTurn(worker, turn, result)) return respond(result);
         // A wrong pick in a model-chooses chat comes back with the real options.
@@ -5352,7 +5577,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   private turnSkillOptions(
     previousUserMessages: string[],
     alreadyLoaded: ReturnType<typeof loadedSkillNames>,
-    liveTexts: string[]
+    liveTexts: string[],
+    opts?: { rerankOpts?: RerankOptions; signal?: AbortSignal }
   ): Parameters<typeof selectSkills>[2] {
     return {
       usage: skillUsageLookup(),
@@ -5360,7 +5586,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
       alreadyLoaded,
       // A skill the chat lists already is not listed again.
       alreadyListed: listedSkillLines(liveTexts),
-      pick: this.skillPicker()
+      pick: this.skillPicker(opts?.signal),
+      ...(opts?.rerankOpts ? { rerankOpts: opts.rerankOpts } : {})
     };
   }
 
@@ -5368,11 +5595,19 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
    * Run the retrieval a turn with this text would run (query embedding, fact
    * and skill scoring, the skill picker) while the user is still typing, so
    * the turn finds the answers remembered (recall/result-memo.ts) when the
-   * text is sent as it was. Nothing is recorded, injected or returned, and a
-   * text that changes before Send just costs the work. One draft at a time;
-   * a newer draft replaces one still waiting.
+   * text is sent as it was. Nothing is recorded, injected or returned. One
+   * draft at a time; a newer draft (or a real turn with different text)
+   * aborts the in-flight draft immediately so stale GTE pairs never block Send.
    */
   prefetchTurn(input: DraftPrefetch): void {
+    const threadId = input.threadId ?? null;
+    if (
+      this.activePrefetch &&
+      (this.activePrefetch.text !== input.text || this.activePrefetch.threadId !== threadId)
+    ) {
+      this.activePrefetch.controller.abort();
+      this.activePrefetch = null;
+    }
     this.prefetchNext = input;
     if (this.prefetchBusy) return;
     this.prefetchBusy = true;
@@ -5394,6 +5629,28 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
 
   private prefetchBusy = false;
   private prefetchNext: DraftPrefetch | null = null;
+  private activePrefetch: { text: string; threadId: string | null; controller: AbortController } | null = null;
+
+  /**
+   * Align any in-flight draft prefetch with a real turn starting now:
+   * - Different text/thread → abort the draft so its remaining GTE pairs and
+   *   skill picker stop immediately instead of blocking this turn.
+   * - Exact match → detach it so a later keystroke cannot abort the shared
+   *   in-flight pairs that this turn is about to reuse (gte-memory.ts promotes
+   *   the shared rerank to turn priority on hit).
+   */
+  private reconcilePrefetchForTurn(threadId: string | null, text: string): void {
+    // Drop any queued draft waiting behind the current one; a real turn takes precedence.
+    this.prefetchNext = null;
+    const active = this.activePrefetch;
+    if (!active) return;
+    if (active.text === text && active.threadId === threadId) {
+      this.activePrefetch = null;
+      return;
+    }
+    active.controller.abort();
+    this.activePrefetch = null;
+  }
 
   private async prefetchOnce(input: DraftPrefetch): Promise<void> {
     const text = input.text;
@@ -5404,21 +5661,111 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     // quiet: an unreadable chat store counts as private, as isPrivateTurn does.
     const isPrivate = threadId ? await isChatPrivate(threadId).catch(() => true) : input.private === true;
     if (isPrivate) return;
-    const history = threadId ? await this.draftHistory(threadId) : undefined;
-    const previousUserMessages = history !== undefined ? previousFactUserMessages(history) : [];
-    const liveTexts = history === undefined ? [] : liveUserTexts(history);
-    const skills = selectSkills(
-      text,
-      listSkillRecords(),
-      this.turnSkillOptions(previousUserMessages, loadedSkillNames(history), liveTexts)
+    const controller = new AbortController();
+    const entry = { text, threadId, controller };
+    this.activePrefetch = entry;
+    const { signal } = controller;
+    const rerankOpts: RerankOptions = { priority: 'prefetch', signal };
+    try {
+      const history = threadId ? await this.draftHistory(threadId) : undefined;
+      if (signal.aborted) return;
+      const previousUserMessages = history !== undefined ? previousFactUserMessages(history) : [];
+      const liveTexts = history === undefined ? [] : liveUserTexts(history);
+      const skills = selectSkills(
+        text,
+        listSkillRecords(),
+        this.turnSkillOptions(previousUserMessages, loadedSkillNames(history), liveTexts, { rerankOpts, signal })
+      );
+      const recall = isRecallEnabled() && input.recall !== false
+        ? getFactRerankClient().then((factReranker) =>
+            signal.aborted
+              ? null
+              : buildRecallContext(text, {
+                  currentThreadId: threadId ?? undefined,
+                  rerankOpts,
+                  ...turnRecallQuery(factReranker, previousUserMessages)
+                })
+          )
+        : null;
+      await Promise.all([skills, recall]);
+    } finally {
+      if (this.activePrefetch === entry) this.activePrefetch = null;
+    }
+  }
+
+  /**
+   * Kick off skill selection and recall for a brand-new interactive chat before
+   * the pi worker has started or created a session. Inputs are identical to
+   * buildMessage on a new chat (empty history, no excluded thread), so the
+   * resulting prompt is byte-identical while worker spawn / newSession /
+   * applyModel overlap with embedding and reranking.
+   */
+  private startNewChatPrep(input: StartTurnInput, isPrivate: boolean): EarlyNewChatPrep {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const rerankOpts: RerankOptions = { priority: 'turn', signal };
+    const recallTimings: RecallTimings = {};
+    const workerTimings = newWorkerTimings();
+    const skillsStart = Date.now();
+    const skillRecords = listSkillRecords();
+    const skillSelection = withWorkerTimings(workerTimings, () =>
+      selectSkills(
+        input.input,
+        skillRecords,
+        this.turnSkillOptions([], new Set<string>(), [], { rerankOpts, signal })
+      )
+    ).then(
+      (selection) => ({ selection, error: null as unknown }),
+      (error: unknown) => ({ selection: null, error })
     );
-    const recall = isRecallEnabled() && input.recall !== false
-      ? getFactRerankClient().then((factReranker) => buildRecallContext(text, {
-          currentThreadId: threadId ?? undefined,
-          ...turnRecallQuery(factReranker, previousUserMessages)
-        }))
-      : null;
-    await Promise.all([skills, recall]);
+    let userSummary: string | null = null;
+    let memoryTopics: string | null = null;
+    const chosen: { facts: Fact[]; tier: FactTier; gateModel?: string | null } = { facts: [], tier: 'all' };
+    const flags: { privateDocsInjected?: boolean } = {};
+    const injectedDocs: InjectedDocRef[] = [];
+    let recallPromise: Promise<string | null> | null = null;
+    if (isRecallEnabled() && input.persona?.recall !== false && !isPrivate) {
+      try {
+        userSummary = userProfileContext({ situation: true });
+      } catch (error) {
+        degrade('pi.profile', "sent the turn without the user's summary", error);
+      }
+      try {
+        memoryTopics = memoryTopicsContext();
+      } catch (error) {
+        degrade('pi.recall', 'sent the turn without the list of memory topics', error);
+      }
+      recallPromise = withWorkerTimings(workerTimings, async () => {
+        const factReranker = await getFactRerankClient();
+        if (signal.aborted) return null;
+        return buildRecallContext(input.input, {
+          currentThreadId: undefined,
+          contact: null,
+          timings: recallTimings,
+          chosen,
+          flags,
+          injectedDocs,
+          rerankOpts,
+          ...turnRecallQuery(factReranker, [])
+        });
+      });
+      // quiet: hold rejection until buildMessage awaits recallPromise so an early cancel does not raise an unhandled rejection.
+      recallPromise.catch(() => undefined);
+    }
+    return {
+      recallTimings,
+      workerTimings,
+      skillsStart,
+      skillRecords,
+      skillSelection,
+      userSummary,
+      memoryTopics,
+      recallPromise,
+      chosen,
+      flags,
+      injectedDocs,
+      abort: () => controller.abort()
+    };
   }
 
   /**
@@ -5463,7 +5810,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     threadId: string,
     turn: TurnContext | null,
     turnId?: string,
-    worker?: PiWorker
+    worker?: PiWorker,
+    opts?: { isNewThread?: boolean; earlyNewChatPrep?: EarlyNewChatPrep }
   ): Promise<{ message: string; images: PiImageContent[] }> {
     const recallTimings: RecallTimings | undefined = turn?.recall;
     const stages = new BuildStageClock();
@@ -5523,7 +5871,8 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     // branch, not the flat disk transcript (which can include abandoned sibling
     // turns).
     let historySnapshot: unknown;
-    if (worker?.proc && worker.activeThreadId === threadId) {
+    // A brand-new session has no entries yet; skip the get_entries round-trip.
+    if (!opts?.isNewThread && worker?.proc && worker.activeThreadId === threadId) {
       try {
         const snapshot = await worker.proc.request({ type: 'get_entries' }, 2_000);
         if (worker.activeThreadId === threadId) historySnapshot = snapshot.data;
@@ -5542,21 +5891,24 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     // constant text and used to follow their block on every turn.
     const liveTexts = historySnapshot === undefined ? [] : liveUserTexts(historySnapshot);
     const ambient = new AmbientBlocks(liveTexts);
-    // Skill selection starts now and runs beside recall: the model picker
-    // (skills/pick.ts) is a model call (luna p50 2.2 s), and recall's own wait
-    // (p50 1.9 s) hides most of it.
-    // Awaited where the skills block goes, below.
-    const skillsStart = Date.now();
-    const skillRecords = listSkillRecords();
+    // Skill selection starts now (or reuses the one already started in parallel
+    // with worker/session setup on a new chat) and runs beside recall.
+    const earlyPrep = opts?.earlyNewChatPrep;
+    const skillsStart = earlyPrep ? earlyPrep.skillsStart : Date.now();
+    const skillRecords = earlyPrep ? earlyPrep.skillRecords : listSkillRecords();
     const skillsAlreadyLoaded = loadedSkillNames(historySnapshot);
-    const skillSelection = withWorkerTimings(turn?.workerTimings, () => selectSkills(
-      input.input,
-      skillRecords,
-      this.turnSkillOptions(previousUserMessages, skillsAlreadyLoaded, liveTexts)
-    )).then(
-      (selection) => ({ selection, error: null as unknown }),
-      (error: unknown) => ({ selection: null, error })
-    );
+    const skillSelection = earlyPrep
+      ? earlyPrep.skillSelection
+      : withWorkerTimings(turn?.workerTimings, () => selectSkills(
+          input.input,
+          skillRecords,
+          this.turnSkillOptions(previousUserMessages, skillsAlreadyLoaded, liveTexts, {
+            rerankOpts: { priority: 'turn' }
+          })
+        )).then(
+          (selection) => ({ selection, error: null as unknown }),
+          (error: unknown) => ({ selection: null, error })
+        );
     // A persona with recall off sees none of the user's memory: no facts, no
     // episodic history, no indexed folder excerpts. The block is skipped
     // outright rather than emptied, so nothing about the user rides along
@@ -5564,33 +5916,47 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
     let userSummary: string | null = null;
     let memoryTopics: string | null = null;
     if (isRecallEnabled() && input.persona?.recall !== false && !turn?.isPrivate) {
-      try {
-        // Its "Current situation" may hold health and whereabouts: not for mail with another person.
-        userSummary = userProfileContext({ situation: !input.mail?.external });
-      } catch (error) {
-        degrade('pi.profile', "sent the turn without the user's summary", error);
+      let chosen: { facts: Fact[]; tier: FactTier; gateModel?: string | null };
+      let flags: { privateDocsInjected?: boolean };
+      let injectedDocs: InjectedDocRef[];
+      let recall: string | null;
+      if (earlyPrep) {
+        userSummary = earlyPrep.userSummary;
+        memoryTopics = earlyPrep.memoryTopics;
+        chosen = earlyPrep.chosen;
+        flags = earlyPrep.flags;
+        injectedDocs = earlyPrep.injectedDocs;
+        recall = earlyPrep.recallPromise ? await earlyPrep.recallPromise : null;
+      } else {
+        try {
+          // Its "Current situation" may hold health and whereabouts: not for mail with another person.
+          userSummary = userProfileContext({ situation: !input.mail?.external });
+        } catch (error) {
+          degrade('pi.profile', "sent the turn without the user's summary", error);
+        }
+        try {
+          // Not in mail with another person: what the user's memory covers is
+          // not that conversation's business, even as labels.
+          memoryTopics = input.mail?.external ? null : memoryTopicsContext();
+        } catch (error) {
+          degrade('pi.recall', 'sent the turn without the list of memory topics', error);
+        }
+        const factReranker = await getFactRerankClient();
+        chosen = { facts: [], tier: 'all' };
+        flags = {};
+        injectedDocs = [];
+        recall = await withWorkerTimings(turn?.workerTimings, () => buildRecallContext(input.input, {
+          currentThreadId: threadId,
+          // Mail with another person: what Stem learned from them joins the user's memory here, and only here.
+          contact: input.mail?.external?.address ?? null,
+          timings: recallTimings,
+          chosen,
+          flags,
+          injectedDocs,
+          rerankOpts: { priority: 'turn' },
+          ...turnRecallQuery(factReranker, previousUserMessages)
+        }));
       }
-      try {
-        // Not in mail with another person: what the user's memory covers is
-        // not that conversation's business, even as labels.
-        memoryTopics = input.mail?.external ? null : memoryTopicsContext();
-      } catch (error) {
-        degrade('pi.recall', 'sent the turn without the list of memory topics', error);
-      }
-      const factReranker = await getFactRerankClient();
-      const chosen: { facts: Fact[]; tier: FactTier; gateModel?: string | null } = { facts: [], tier: 'all' };
-      const flags: { privateDocsInjected?: boolean } = {};
-      const injectedDocs: InjectedDocRef[] = [];
-      const recall = await withWorkerTimings(turn?.workerTimings, () => buildRecallContext(input.input, {
-        currentThreadId: threadId,
-        // Mail with another person: what Stem learned from them joins the user's memory here, and only here.
-        contact: input.mail?.external?.address ?? null,
-        timings: recallTimings,
-        chosen,
-        flags,
-        injectedDocs,
-        ...turnRecallQuery(factReranker, previousUserMessages)
-      }));
       if (recall) {
         blocks.push(recall);
         ambient.add(RECALL_RULES, 'the rules for the memory block');

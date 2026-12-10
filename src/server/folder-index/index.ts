@@ -163,6 +163,7 @@ export async function scanAllIndexedFolders(): Promise<void> {
           detail: `${f.label} — ${res.indexed} indexed, ${res.removed} removed`
         });
         if (res.indexed > 0 || res.removed > 0) {
+          folderIndexRevision += 1;
           log('folder-index', `scanned ${f.label}`, { indexed: res.indexed, removed: res.removed });
         }
         store.markScanned();
@@ -182,6 +183,7 @@ export async function scanAllIndexedFolders(): Promise<void> {
       if (emb) {
         const embedHandle = activity.begin('folders.embed', `Embedding ${f.label}`, { detail: f.label });
         const written = await embedMissingDocVectors(store, emb);
+        if (written > 0) folderIndexRevision += 1;
         activity.end(embedHandle, {
           worked: written > 0,
           detail: `${f.label} — ${written.toLocaleString()} document${written === 1 ? '' : 's'}`
@@ -191,6 +193,15 @@ export async function scanAllIndexedFolders(): Promise<void> {
   } finally {
     scanning = false;
   }
+}
+
+let folderIndexRevision = 0;
+
+/** Cheap invalidation token for folder-doc search memos (prefetch → turn reuse). */
+export async function getFolderIndexStamp(): Promise<string> {
+  const folders = await indexedFolders();
+  if (folders.length === 0) return `0:${folderIndexRevision}`;
+  return `${folderIndexRevision}:${folders.map((f) => `${f.id}:${f.memorize ? 1 : 0}:${effectiveLearnMode(f)}`).join(',')}`;
 }
 
 /** Index health per indexed folder id, for the Folders tab. */
@@ -394,6 +405,7 @@ export async function searchFolderDocs(
 
 /** Close every open index handle (app shutdown / tests). */
 export function closeFolderIndexes(): void {
+  folderIndexRevision += 1;
   for (const store of stores.values()) store.close();
   stores.clear();
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { degrade } from '../degrade';
 import { skillsRoot } from '../workspace/paths';
@@ -78,43 +78,100 @@ function vectorsFile(name = SKILLS_VECTORS_FILE): string {
   return join(skillsRoot(), name);
 }
 
+interface CachedVectorEntry {
+  hash: string;
+  vector: number[];
+  float32: Float32Array;
+}
+
+interface FileVectorCache {
+  model: string;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  size: bigint;
+  ino: bigint;
+  skills: Record<string, CachedVectorEntry>;
+}
+
+// Per-path in-memory mirror of `.skills-vectors.json` / `.skills-example-vectors.json`.
+// On a ~150-skill library with 4 examples each, the two files total ~12 MB of JSON;
+// re-reading and validating every float on the main thread cost ~44 ms per turn.
+// Keyed on nanosecond stat identity (mtimeNs + ctimeNs + size + ino) plus model, so
+// any external edit or model switch reloads immediately.
+const memoryVectorCache = new Map<string, FileVectorCache>();
+
 /**
  * Tolerant read: a missing, corrupt, wrong-version or wrong-model file yields an
  * empty cache for `model`, which simply means everything gets re-embedded.
  */
-function readVectors(file: string, model: string): StoredVectors {
-  const empty: StoredVectors = { version: SKILL_VECTORS_VERSION, model, skills: {} };
-  let raw: string;
+function readVectors(file: string, model: string): { model: string; skills: Record<string, CachedVectorEntry> } {
+  const empty = { model, skills: {} as Record<string, CachedVectorEntry> };
+  const fullPath = vectorsFile(file);
+  let st: ReturnType<typeof statSync>;
   try {
-    raw = readFileSync(vectorsFile(file), 'utf8');
+    st = statSync(fullPath, { bigint: true });
   } catch {
     // quiet: no file yet is the first turn after a model change or a fresh
     // install, and the whole library is re-embedded either way.
+    memoryVectorCache.delete(fullPath);
+    return empty;
+  }
+  const hit = memoryVectorCache.get(fullPath);
+  if (
+    hit &&
+    hit.model === model &&
+    hit.mtimeNs === st.mtimeNs &&
+    hit.ctimeNs === st.ctimeNs &&
+    hit.size === st.size &&
+    hit.ino === st.ino
+  ) {
+    return { model: hit.model, skills: hit.skills };
+  }
+  let raw: string;
+  try {
+    raw = readFileSync(fullPath, 'utf8');
+  } catch {
+    // quiet: disappeared between stat and read — treated the same as missing.
+    memoryVectorCache.delete(fullPath);
     return empty;
   }
   try {
     const data = JSON.parse(raw) as Partial<StoredVectors> | null;
-    if (!data || data.version !== SKILL_VECTORS_VERSION || data.model !== model) return empty;
-    const skills: Record<string, StoredEntry> = {};
+    if (!data || data.version !== SKILL_VECTORS_VERSION || data.model !== model) {
+      memoryVectorCache.delete(fullPath);
+      return empty;
+    }
+    const skills: Record<string, CachedVectorEntry> = {};
     for (const [slug, entry] of Object.entries(data.skills ?? {})) {
       if (!entry || typeof entry !== 'object') continue;
       const { hash, vector } = entry as Partial<StoredEntry>;
       if (typeof hash !== 'string' || !Array.isArray(vector) || vector.length === 0) continue;
       if (!vector.every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
-      skills[slug] = { hash, vector };
+      skills[slug] = { hash, vector, float32: Float32Array.from(vector) };
     }
-    return { version: SKILL_VECTORS_VERSION, model, skills };
+    memoryVectorCache.set(fullPath, {
+      model,
+      mtimeNs: st.mtimeNs,
+      ctimeNs: st.ctimeNs,
+      size: st.size,
+      ino: st.ino,
+      skills
+    });
+    return { model, skills };
   } catch {
     // quiet: same as a missing file — the cache is derived data and a corrupt
     // one costs exactly one round of re-embedding.
+    memoryVectorCache.delete(fullPath);
     return empty;
   }
 }
 
 function writeVectors(file: string, data: StoredVectors): void {
+  const fullPath = vectorsFile(file);
+  memoryVectorCache.delete(fullPath);
   try {
     mkdirSync(skillsRoot(), { recursive: true });
-    writeFileSync(vectorsFile(file), `${JSON.stringify(data)}\n`, 'utf8');
+    writeFileSync(fullPath, `${JSON.stringify(data)}\n`, 'utf8');
   } catch {
     // quiet: the cache is an optimization, so a failed write costs a re-embed
     // next turn rather than a broken turn — ranking is unchanged either way.
@@ -132,7 +189,7 @@ async function ensureKeyedVectors(
   embedder: SkillEmbedder
 ): Promise<Map<string, Float32Array>> {
   const cached = readVectors(file, embedder.model);
-  const next: Record<string, StoredEntry> = {};
+  const next: Record<string, CachedVectorEntry> = {};
   const stale: Array<{ key: string; text: string; hash: string }> = [];
 
   for (const item of items) {
@@ -147,7 +204,7 @@ async function ensureKeyedVectors(
       const vecs = await embedder.embed(stale.map((s) => s.text));
       stale.forEach((s, i) => {
         const vec = vecs[i];
-        if (vec) next[s.key] = { hash: s.hash, vector: Array.from(vec) };
+        if (vec) next[s.key] = { hash: s.hash, vector: Array.from(vec), float32: vec };
       });
     } catch (error) {
       // Embeddings went away mid-refresh. Keep whatever the cache already had —
@@ -165,10 +222,14 @@ async function ensureKeyedVectors(
     stale.length > 0 ||
     cached.model !== embedder.model ||
     Object.keys(cached.skills).length !== Object.keys(next).length;
-  if (changed) writeVectors(file, { version: SKILL_VECTORS_VERSION, model: embedder.model, skills: next });
+  if (changed) {
+    const stored: Record<string, StoredEntry> = {};
+    for (const [key, entry] of Object.entries(next)) stored[key] = { hash: entry.hash, vector: entry.vector };
+    writeVectors(file, { version: SKILL_VECTORS_VERSION, model: embedder.model, skills: stored });
+  }
 
   const out = new Map<string, Float32Array>();
-  for (const [key, entry] of Object.entries(next)) out.set(key, Float32Array.from(entry.vector));
+  for (const [key, entry] of Object.entries(next)) out.set(key, entry.float32);
   return out;
 }
 

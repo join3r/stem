@@ -5,7 +5,7 @@ import type { FactRerankStatus, RetrievalSettings } from '../../shared/types';
 import type { EmbedWorkerManager } from './embed-manager';
 import type { FactRerankClient } from './retrieval';
 import type { LocalRerankModelSpec } from './rerank-catalog';
-import { RerankUnavailableError, type RerankResult } from './rerank';
+import { RerankUnavailableError, type RerankOptions, type RerankResult } from './rerank';
 import { createResultMemo, memoKey } from './result-memo';
 import { formatFactQuery } from './fact-query';
 import { GTE_EMBED_MODELS, usesGteMemory } from '../../shared/recall-recommended';
@@ -95,29 +95,38 @@ export function createGteMemory(deps: {
     modelId: spec.id,
     factQuery: formatFactQuery,
     maxFacts: 16,
+    scoresPairsIndependently: true,
     async available() { return ready(); },
     async minRelevantScore() { return ready() ? spec.minRelevantScore : null; },
     async factGateScore() { return ready() ? spec.factGateScore : null; },
     async skillExampleFloor() { return ready() ? GTE_SKILL_EXAMPLE_FLOOR : null; },
-    async rerank(query, docs, topN) {
+    async rerank(query, docs, topN, opts) {
       if (!ready()) throw new RerankUnavailableError('GTE fact model is not ready');
-      return docs.length ? rerankRemembered(query, docs, topN) : [];
+      return docs.length ? rerankRemembered(query, docs, topN, opts) : [];
     }
   };
-  // Each pair is scored alone (embed-worker.ts scoreGtePair), so a pair's score
-  // does not depend on the request it came in: pairs a draft already scored
+  // Each pair is scored alone (embed-worker.ts scoreGtePairOnce), so a pair's
+  // score does not depend on the request it came in: pairs a draft already scored
   // (PiRuntime.prefetchTurn) are reused, the rest go to the worker in one
   // request, and the result is ordered exactly as the worker orders it.
-  async function rerankRemembered(query: string, docs: string[], topN: number): Promise<RerankResult[]> {
+  async function rerankRemembered(
+    query: string,
+    docs: string[],
+    topN: number,
+    opts?: RerankOptions
+  ): Promise<RerankResult[]> {
+    if (opts?.signal?.aborted) throw new Error('local reranker: aborted');
     const scores: Array<Promise<number>> = [];
     const missing: string[] = [];
     const missingKeys: string[] = [];
     const fresh = new Map<string, Promise<number>>();
     const waiting: Array<{ slot: number; resolve: (score: number) => void; reject: (error: unknown) => void }> = [];
+    let reusedKnown = false;
     for (const doc of docs) {
       const key = memoKey(spec.id, query, doc);
       const known = pairScores.peek(key) ?? fresh.get(key);
       if (known) {
+        reusedKnown = true;
         scores.push(known);
         continue;
       }
@@ -131,8 +140,15 @@ export function createGteMemory(deps: {
       fresh.set(key, pending);
       scores.push(pending);
     }
+    // A real turn sharing in-flight prefetch pairs must not starve them behind
+    // its own turn-priority work: promote any in-flight prefetch reranks now.
+    if (reusedKnown && (opts?.priority ?? 'turn') === 'turn') {
+      deps.manager.promoteReranks?.();
+    }
     if (missing.length) {
-      const request = deps.manager.rerank(query, missing, missing.length);
+      const request = opts
+        ? deps.manager.rerank(query, missing, missing.length, opts)
+        : deps.manager.rerank(query, missing, missing.length);
       for (let i = 0; i < missingKeys.length; i++) {
         pairScores.set(missingKeys[i], fresh.get(missingKeys[i])!);
       }

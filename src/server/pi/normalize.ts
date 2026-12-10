@@ -243,9 +243,13 @@ export interface TurnContext {
   /**
    * What the safety judge reads besides the command: the user's own words and
    * the agent's commands in this chat or mail conversation. Collected at turn
-   * start, then extended live as this turn's commands run or are refused.
+   * start (or captured as an append-only byte-offset snapshot and parsed lazily
+   * on the first tool call that reads it), then extended live as this turn's
+   * commands run or are refused.
    */
   judge?: JudgeContext;
+  /** Lazy snapshot-preserving loader for `judge` (PiRuntime.resolveTurnJudge). */
+  judgeLoader?: () => Promise<JudgeContext>;
   /** Set when this unattended turn was stopped for the user's Allow/Deny (runtime parkTurn). */
   parked?: ParkRequest;
   phase: 'pending' | 'thinking' | 'tool' | 'answer';

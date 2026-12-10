@@ -676,10 +676,12 @@ export async function chooseParentMemories(input: {
   rr: FactRerankClient | null;
   sensitiveMargin: number;
   factsGeneration: number;
+  rerankOpts?: import('./rerank').RerankOptions;
 }): Promise<ParentMemory[]> {
   const { rr } = input;
   if (!rr?.factQuery) return [];
   try {
+    if (input.rerankOpts?.signal?.aborted) return [];
     if (!(await rr.available())) return [];
     const floor = (await rr.factGateScore?.()) ?? null;
     if (floor == null) return [];
@@ -704,7 +706,9 @@ export async function chooseParentMemories(input: {
       .slice(0, PARENT_SHORTLIST)
       .map(({ g }) => g);
     if (shortlist.length === 0) return [];
-    const ranked = await rr.rerank(input.query, shortlist.map((g) => g.text), shortlist.length);
+    const ranked = input.rerankOpts
+      ? await rr.rerank(input.query, shortlist.map((g) => g.text), shortlist.length, input.rerankOpts)
+      : await rr.rerank(input.query, shortlist.map((g) => g.text), shortlist.length);
     if (recallStore.getFactsGeneration() !== input.factsGeneration) return [];
     const admitted: ParentMemory[] = [];
     for (const r of [...ranked].sort((a, b) => b.score - a.score)) {
@@ -718,6 +722,7 @@ export async function chooseParentMemories(input: {
     log('recall', 'parent memories', { shortlisted: shortlist.length, admitted: admitted.map((p) => p.groupId) });
     return admitted;
   } catch (error) {
+    if (input.rerankOpts?.signal?.aborted) return [];
     degrade('recall.inject', 'ran the turn without parent memories', error);
     return [];
   }
