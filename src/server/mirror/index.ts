@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { MirrorApplyInput, MirrorDiffInput, MirrorDiffResult, MirrorManifestEntry } from '../../shared/types';
 import { resolveUploadHandle } from '../files/staging';
@@ -57,6 +57,32 @@ export function safeRel(rel: unknown): string | null {
   return rel;
 }
 
+type MirrorSkippedEntry = { rel: string; reason: string };
+
+function parseSkipped(raw: unknown): MirrorSkippedEntry[] {
+  return Array.isArray(raw)
+    ? raw
+        .filter((s): s is MirrorSkippedEntry => !!s && typeof s.rel === 'string' && typeof s.reason === 'string')
+        .slice(0, MAX_SKIPPED_ENTRIES)
+    : [];
+}
+
+interface SkippedCacheEntry {
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  size: bigint;
+  ino: bigint;
+  skipped: MirrorSkippedEntry[];
+}
+
+// Stat-keyed cache for manifest.skipped so UI polls (cfolders:list / cfolders:skipped)
+// do not re-parse multi-MB mirror manifests when nothing changed on disk.
+const skippedCache = new Map<string, SkippedCacheEntry>();
+
+function cloneSkipped(entries: readonly MirrorSkippedEntry[]): MirrorSkippedEntry[] {
+  return entries.map((e) => ({ rel: e.rel, reason: e.reason }));
+}
+
 async function readManifest(folderId: string): Promise<MirrorManifest> {
   try {
     const parsed = JSON.parse(await readFile(mirrorManifestPath(folderId), 'utf8')) as Partial<MirrorManifest>;
@@ -69,11 +95,7 @@ async function readManifest(folderId: string): Promise<MirrorManifest> {
         files[rel] = { size, mtimeMs };
       }
     }
-    const skipped = Array.isArray(parsed.skipped)
-      ? parsed.skipped
-          .filter((s): s is { rel: string; reason: string } => !!s && typeof s.rel === 'string' && typeof s.reason === 'string')
-          .slice(0, MAX_SKIPPED_ENTRIES)
-      : [];
+    const skipped = parseSkipped(parsed.skipped);
     const epoch = typeof parsed.epoch === 'string' && parsed.epoch ? parsed.epoch : undefined;
     return { version: 1, ...(epoch ? { epoch } : {}), files, skipped };
   } catch {
@@ -107,6 +129,19 @@ async function writeManifest(folderId: string, manifest: MirrorManifest): Promis
   const tmp = `${path}.${randomUUID()}.tmp`;
   await writeFile(tmp, JSON.stringify(manifest), 'utf8');
   await replaceFile(tmp, path); // atomic on the same volume
+  try {
+    const st = await stat(path, { bigint: true });
+    skippedCache.set(path, {
+      mtimeNs: st.mtimeNs,
+      ctimeNs: st.ctimeNs,
+      size: st.size,
+      ino: st.ino,
+      skipped: cloneSkipped(manifest.skipped)
+    });
+  } catch {
+    // quiet: if the manifest vanished right after write, drop any stale cache entry.
+    skippedCache.delete(path);
+  }
 }
 
 /** Coerce a client-sent manifest into valid entries; junk is dropped, last rel wins. */
@@ -276,6 +311,34 @@ export function recordMirrorSkipped(folderId: string, skipped: { rel: string; re
 }
 
 /** The stored skipped-files report (for the Folders tab and skippedCount). */
-export async function readMirrorSkipped(folderId: string): Promise<{ rel: string; reason: string }[]> {
-  return (await readManifest(folderId)).skipped;
+export async function readMirrorSkipped(folderId: string): Promise<MirrorSkippedEntry[]> {
+  const path = mirrorManifestPath(folderId);
+  try {
+    const st = await stat(path, { bigint: true });
+    const cached = skippedCache.get(path);
+    if (
+      cached &&
+      cached.mtimeNs === st.mtimeNs &&
+      cached.ctimeNs === st.ctimeNs &&
+      cached.size === st.size &&
+      cached.ino === st.ino
+    ) {
+      return cloneSkipped(cached.skipped);
+    }
+    // Only extract `skipped` — do not iterate/validate tens of thousands of `files` entries.
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as Partial<MirrorManifest>;
+    const skipped = parseSkipped(parsed.skipped);
+    skippedCache.set(path, {
+      mtimeNs: st.mtimeNs,
+      ctimeNs: st.ctimeNs,
+      size: st.size,
+      ino: st.ino,
+      skipped: cloneSkipped(skipped)
+    });
+    return skipped;
+  } catch {
+    // quiet: absent or unreadable manifest means no skipped report, matching readManifest().
+    skippedCache.delete(path);
+    return [];
+  }
 }

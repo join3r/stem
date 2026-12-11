@@ -85,8 +85,30 @@ describe('selection with example requests', () => {
     });
     const sel = await selectSkills(QUERY, [mail, other], { embeddings: client, rerank: rr.client, examples });
     expect(sel.inlined.map((s) => s.slug)).toEqual(['find-latest-mail']);
-    // Description plus each example, one pair per call.
-    expect(rr.docs.filter((d) => d.startsWith('find-latest-mail\n'))).toHaveLength(3);
+    // Top-2 by cosine across description + examples (SKILL_RERANK_DOCS_PER_CANDIDATE = 2).
+    expect(rr.docs.filter((d) => d.startsWith('find-latest-mail\n'))).toHaveLength(2);
+  });
+
+  it('prunes cross-encoder docs to the top-2 by cosine across description and all 4 examples', async () => {
+    const fourExamples = new Map([
+      ['find-latest-mail', ['ex one', 'ex two best', 'ex three', 'ex four runner-up']]
+    ]);
+    // Cosine ranks: ex two best (0.95) > ex four runner-up (0.85) > desc (0.5) > ex one (0.2) > ex three (0.1).
+    const { client } = fakeEmbeddings({
+      'find-latest-mail': 0.5,
+      'ex one': 0.2,
+      'ex two best': 0.95,
+      'ex three': 0.1,
+      'ex four runner-up': 0.85
+    });
+    const rr = fakeRerank({
+      'find-latest-mail\nex two best': 4.2,
+      'find-latest-mail\nex four runner-up': 1.0,
+      'find-latest-mail\nex three': 9.9 // lower cosine → not sent to GTE
+    });
+    const sel = await selectSkills(QUERY, [mail], { embeddings: client, rerank: rr.client, examples: fourExamples });
+    expect(sel.inlined.map((s) => s.slug)).toEqual(['find-latest-mail']);
+    expect(rr.docs).toEqual(['find-latest-mail\nex two best', 'find-latest-mail\nex four runner-up']);
   });
 
   it('holds a best-of score to the example floor, not the description floor', async () => {

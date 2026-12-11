@@ -99,6 +99,15 @@ export interface SkillSelection {
 }
 
 /**
+ * Maximum documents (across description + example requests) sent to the
+ * cross-encoder per shortlisted skill. Cosine still evaluates all examples to
+ * build the shortlist; pruning cross-encoder pairs to the top 2 by cosine cuts
+ * skill rerank work by 60% (20 → 8 pairs/turn) while beating all-5 on gold-v3
+ * 10% thread-CV (48.1/81 vs 46.8/81) and cutting wrong-loads by a third.
+ */
+export const SKILL_RERANK_DOCS_PER_CANDIDATE = 2;
+
+/**
  * How many full bodies a turn may carry. Two, because ~1.4 KB each puts the
  * block on par with recall's per-turn cost, and because the value of a third
  * body falls off fast: if the top two descriptions do not match the request,
@@ -403,7 +412,13 @@ async function rankSkills(
   }
 
   const qMag = magnitude(qVec) || 1;
-  const scored: Array<{ record: SkillRecordish; cosine: number; blended: number }> = [];
+  const scored: Array<{
+    record: SkillRecordish;
+    cosine: number;
+    blended: number;
+    descCosine: number;
+    exampleCosines: number[];
+  }> = [];
   const unscored: SkillRecordish[] = [];
   for (const record of candidates) {
     const v = vectors.get(record.slug);
@@ -413,13 +428,17 @@ async function rankSkills(
     }
     // A message may resemble one of the skill's example requests more than its
     // description; the shortlist takes whichever is closer.
-    let cosine = dot(qVec, v) / (qMag * (magnitude(v) || 1));
+    const descCosine = dot(qVec, v) / (qMag * (magnitude(v) || 1));
+    let cosine = descCosine;
+    const exampleCosines: number[] = [];
     for (const e of exampleVectors.get(record.slug) ?? []) {
-      if (e.length === qVec.length) cosine = Math.max(cosine, dot(qVec, e) / (qMag * (magnitude(e) || 1)));
+      const ec = e.length === qVec.length ? dot(qVec, e) / (qMag * (magnitude(e) || 1)) : -Infinity;
+      exampleCosines.push(ec);
+      if (ec > cosine) cosine = ec;
     }
     const stat = opts.usage?.(record.slug);
     const rate = stat ? skillUsageRate(stat, now) : 0.5;
-    scored.push({ record, cosine, blended: cosine + usageWeight * (rate - 0.5) });
+    scored.push({ record, cosine, blended: cosine + usageWeight * (rate - 0.5), descCosine, exampleCosines });
   }
   scored.sort((a, b) => b.blended - a.blended);
 
@@ -469,18 +488,28 @@ async function rankSkills(
         // can hand all pairs over in ONE IPC call instead of 20 separate ones
         // (same bit-identical scores, one cancel/priority handle).
         //
-        // A skill with example requests is scored against its description AND
-        // each example, keeping the best; that best-of score has its own floor.
-        // The cut then compares margins over each skill's own floor, so a skill
-        // still waiting for examples competes fairly with one that has them.
+        // A skill with example requests is scored against the top-2 cosine docs
+        // across its description and examples (keeping the best logit under its
+        // example floor). Cosine still inspects every example for shortlisting;
+        // pruning only cross-encoder pairs cuts skill GTE work by 60% while
+        // reducing wrong-loads from multiple-testing inflation.
+        const docsForSkill = (s: (typeof shortlist)[number]): { docs: string[]; skillFloor: number } => {
+          const own = exampleFloor === null ? [] : (examples.get(s.record.slug) ?? []);
+          const descDoc = skillVectorText(s.record);
+          if (own.length === 0 || exampleFloor === null) return { docs: [descDoc], skillFloor: floor };
+          const candidatesWithCos = [
+            { doc: descDoc, cosine: s.descCosine },
+            ...own.map((e, i) => ({ doc: `${s.record.name}\n${e}`, cosine: s.exampleCosines[i] ?? -Infinity }))
+          ];
+          candidatesWithCos.sort((a, b) => b.cosine - a.cosine);
+          return {
+            docs: candidatesWithCos.slice(0, SKILL_RERANK_DOCS_PER_CANDIDATE).map((d) => d.doc),
+            skillFloor: exampleFloor
+          };
+        };
         let scores: Array<{ slug: string; cosine: number; rerankScore: number | undefined }>;
         if (rr.scoresPairsIndependently) {
-          const perSkill = shortlist.map((s) => {
-            const own = exampleFloor === null ? [] : (examples.get(s.record.slug) ?? []);
-            const docs = [skillVectorText(s.record), ...own.map((e) => `${s.record.name}\n${e}`)];
-            const skillFloor = own.length && exampleFloor !== null ? exampleFloor : floor;
-            return { s, docs, skillFloor };
-          });
+          const perSkill = shortlist.map((s) => ({ s, ...docsForSkill(s) }));
           const flatDocs: string[] = [];
           const ranges: Array<{ start: number; count: number }> = [];
           for (const item of perSkill) {
@@ -509,8 +538,7 @@ async function rankSkills(
         } else {
           scores = await Promise.all(
             shortlist.map(async (s) => {
-              const own = exampleFloor === null ? [] : (examples.get(s.record.slug) ?? []);
-              const docs = [skillVectorText(s.record), ...own.map((e) => `${s.record.name}\n${e}`)];
+              const { docs, skillFloor } = docsForSkill(s);
               const raw = await Promise.all(
                 docs.map(async (doc) =>
                   (opts.rerankOpts
@@ -520,7 +548,6 @@ async function rankSkills(
               );
               const valid = raw.filter((x): x is number => typeof x === 'number');
               const best = valid.length ? Math.max(...valid) : undefined;
-              const skillFloor = own.length && exampleFloor !== null ? exampleFloor : floor;
               return { slug: s.record.slug, cosine: s.cosine, rerankScore: best === undefined ? undefined : best - skillFloor };
             })
           );

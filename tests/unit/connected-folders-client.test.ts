@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -200,6 +200,25 @@ describe('enrichment and injection', () => {
     expect(f!.deviceLabel).toBeUndefined();
     // Still present — never silently deleted (the MCP pinning ⑩ rule).
     expect((await readStore()).folders).toHaveLength(1);
+  });
+
+  it('skips reading mirror manifests when includeSkipped is false (turn prompt path)', async () => {
+    const [folder] = await addClientFolder({ deviceId: macId, clientPath: '/Users/v/notes' });
+    const manifestDir = join(root, 'mirrors');
+    mkdirSync(manifestDir, { recursive: true });
+    // Put a manifest with skipped entries; default enrichment reports skippedCount,
+    // while includeSkipped:false omits it and buildConnectedFoldersContext produces identical prompt text.
+    writeFileSync(
+      join(manifestDir, `${folder!.id}.manifest.json`),
+      JSON.stringify({ version: 1, files: {}, skipped: [{ rel: 'big.bin', reason: 'too large' }] }),
+      'utf8'
+    );
+    const [withSkipped] = await enrichConnectedFolders(await listConnectedFolders());
+    const [withoutSkipped] = await enrichConnectedFolders(await listConnectedFolders(), { includeSkipped: false });
+    expect(withSkipped!.skippedCount).toBe(1);
+    expect(withoutSkipped!.skippedCount).toBeUndefined();
+    const ctx = await buildConnectedFoldersContext();
+    expect(ctx).toContain('lives on MacBook at `/Users/v/notes`');
   });
 });
 

@@ -7,7 +7,7 @@ import type { FactRerankClient } from './retrieval';
 import type { LocalRerankModelSpec } from './rerank-catalog';
 import { RerankUnavailableError, type RerankOptions, type RerankResult } from './rerank';
 import { createResultMemo, memoKey } from './result-memo';
-import { formatFactQuery } from './fact-query';
+import { clipCodePoints, FACT_QUERY_CURRENT_MARKER, FACT_QUERY_PREFIX, formatFactQuery } from './fact-query';
 import { GTE_EMBED_MODELS, usesGteMemory } from '../../shared/recall-recommended';
 
 import { GTE_MEMORY_FILES } from './gte-model-artifact';
@@ -38,6 +38,26 @@ export const GTE_SKILL_FLOOR = -4.5;
 // turns (was −0.5: 44 with 17; −4.5 would serve 55 with 178). Raising the inline
 // cap from 2 to 3 or 4 served one more turn at most, so it stays at 2.
 export const GTE_SKILL_EXAMPLE_FLOOR = -3.5;
+
+// Head-cap for the current message inside GTE rerank queries (both facts and
+// skills). Attention scales quadratically with length (3000–6000-char pastes
+// took 14–32 s and hit the 30 s rerank timeout); capping the current message at
+// 1,500 code points (~440 tokens) keeps embeddings and LLM prompts untouched,
+// preserves prior-turn context in contextual fact queries, produced 0 fact-gate
+// flips on bench1+bench2, and cut long-turn skill wrong-loads from 7 to 4.
+export const GTE_MAX_CURRENT_CHARS = 1_500;
+
+export function capGteQuery(query: string, maxCurrentChars = GTE_MAX_CURRENT_CHARS): string {
+  if (query.startsWith(FACT_QUERY_PREFIX)) {
+    const sep = query.indexOf(FACT_QUERY_CURRENT_MARKER, FACT_QUERY_PREFIX.length);
+    if (sep !== -1) {
+      const currentStart = sep + FACT_QUERY_CURRENT_MARKER.length;
+      if (query.length - currentStart <= maxCurrentChars) return query;
+      return query.slice(0, currentStart) + clipCodePoints(query.slice(currentStart), maxCurrentChars);
+    }
+  }
+  return clipCodePoints(query, maxCurrentChars);
+}
 
 export async function verifyGteFactModel(directory: string): Promise<void> {
   if (!isAbsolute(directory)) throw new Error('The GTE fact model directory must be absolute');
@@ -110,12 +130,13 @@ export function createGteMemory(deps: {
   // (PiRuntime.prefetchTurn) are reused, the rest go to the worker in one
   // request, and the result is ordered exactly as the worker orders it.
   async function rerankRemembered(
-    query: string,
+    rawQuery: string,
     docs: string[],
     topN: number,
     opts?: RerankOptions
   ): Promise<RerankResult[]> {
     if (opts?.signal?.aborted) throw new Error('local reranker: aborted');
+    const query = capGteQuery(rawQuery);
     const scores: Array<Promise<number>> = [];
     const missing: string[] = [];
     const missingKeys: string[] = [];

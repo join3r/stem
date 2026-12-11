@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -143,6 +143,28 @@ describe('diff and apply', () => {
     const skipped = Array.from({ length: 500 }, (_, i) => ({ rel: `big-${i}.bin`, reason: 'too large' }));
     await recordMirrorSkipped('folder-4', skipped);
     expect((await readMirrorSkipped('folder-4')).length).toBe(200);
+  });
+
+  it('caches skipped reports by manifest stat and invalidates on updates or deletion', async () => {
+    await recordMirrorSkipped('folder-cache', [{ rel: 'a.bin', reason: 'too large' }]);
+    const first = await readMirrorSkipped('folder-cache');
+    expect(first).toEqual([{ rel: 'a.bin', reason: 'too large' }]);
+    // Mutating the returned array must not corrupt the cached copy.
+    first.push({ rel: 'mutated', reason: 'nope' });
+    expect(await readMirrorSkipped('folder-cache')).toEqual([{ rel: 'a.bin', reason: 'too large' }]);
+
+    // External overwrite on disk invalidates via stat change.
+    const manifestPath = join(root, 'mirrors', 'folder-cache.manifest.json');
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ version: 1, files: {}, skipped: [{ rel: 'b.bin', reason: 'symlink' }] }),
+      'utf8'
+    );
+    expect(await readMirrorSkipped('folder-cache')).toEqual([{ rel: 'b.bin', reason: 'symlink' }]);
+
+    // Deletion clears the cache cleanly.
+    rmSync(manifestPath);
+    expect(await readMirrorSkipped('folder-cache')).toEqual([]);
   });
 });
 

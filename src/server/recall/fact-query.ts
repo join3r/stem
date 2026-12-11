@@ -3,26 +3,33 @@ const MAX_PREVIOUS_CHARS = 400;
 const CONTEXT_OPEN = '<!--stem:context-->';
 const CONTEXT_CLOSE = '<!--/stem:context-->';
 
+export const FACT_QUERY_PREFIX = 'Earlier messages from the user in this conversation:\n';
+export const FACT_QUERY_CURRENT_MARKER = '\n\nCurrent message: ';
+
+/** Clip to at most `maxCodePoints` Unicode code points without splitting surrogate pairs. */
+export function clipCodePoints(text: string, maxCodePoints: number): string {
+  if (text.length <= maxCodePoints) return text;
+  let clipped = '';
+  let count = 0;
+  for (const character of text) {
+    if (count++ === maxCodePoints) break;
+    clipped += character;
+  }
+  return clipped;
+}
+
 function boundedMessages(messages: readonly string[]): string[] {
-  return messages.filter((text) => typeof text === 'string' && text.trim().length > 0)
+  return messages
+    .filter((text) => typeof text === 'string' && text.trim().length > 0)
     .slice(-MAX_PREVIOUS_MESSAGES)
-    .map((text) => {
-      // Match Python's character bound without splitting UTF-16 surrogate pairs.
-      let clipped = '';
-      let count = 0;
-      for (const character of text) {
-        if (count++ === MAX_PREVIOUS_CHARS) break;
-        clipped += character;
-      }
-      return clipped;
-    });
+    .map((text) => clipCodePoints(text, MAX_PREVIOUS_CHARS));
 }
 
 /** The contextual query used by the fact-only GTE benchmark. */
 export function formatFactQuery(current: string, previous: readonly string[]): string {
   const context = boundedMessages(previous);
   return context.length
-    ? `Earlier messages from the user in this conversation:\n${context.map((text) => `- ${text}\n`).join('')}\nCurrent message: ${current}`
+    ? `${FACT_QUERY_PREFIX}${context.map((text) => `- ${text}`).join('\n')}${FACT_QUERY_CURRENT_MARKER}${current}`
     : current;
 }
 

@@ -30,7 +30,10 @@ function mirrorFreshness(lastSyncedAt: string, now: number): string {
 }
 
 export async function buildConnectedFoldersContext(now: number = Date.now()): Promise<string | null> {
-  const folders = (await enrichConnectedFolders(await listConnectedFolders())).filter((f) => !f.missing);
+  // The prompt block never mentions skippedCount; skip reading multi-MB mirror manifests on every turn.
+  const folders = (await enrichConnectedFolders(await listConnectedFolders(), { includeSkipped: false })).filter(
+    (f) => !f.missing
+  );
   if (folders.length === 0) return null;
 
   const lines = folders.map((f) => {

@@ -127,8 +127,8 @@ describe('Phase 1 turn-latency optimizations', () => {
     const b = await selectSkills('please check my telekom bill', records, { embeddings: embed, rerank: perPairRr, examples });
 
     expect(singleIpcCalls).toHaveLength(1);
-    expect(singleIpcCalls[0]).toHaveLength(6); // 2 skills * (1 desc + 2 examples)
-    expect(perPairCalls).toHaveLength(6);
+    expect(singleIpcCalls[0]).toHaveLength(4); // 2 skills * top-2 docs by cosine
+    expect(perPairCalls).toHaveLength(4);
     expect(a.inlined).toEqual(b.inlined);
     expect(a.indexed).toEqual(b.indexed);
   });

@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LocalRerankStatus, RetrievalSettings } from '../../src/shared/types';
 import type { EmbedWorkerManager } from '../../src/server/recall/embed-manager';
 import {
-  createGteMemory, GTE_FACT_FLOOR, GTE_MEMORY_ID, GTE_SKILL_EXAMPLE_FLOOR, GTE_SKILL_FLOOR,
-  gteMemoryEligible, verifyGteFactModel
+  capGteQuery, createGteMemory, GTE_FACT_FLOOR, GTE_MAX_CURRENT_CHARS, GTE_MEMORY_ID,
+  GTE_SKILL_EXAMPLE_FLOOR, GTE_SKILL_FLOOR, gteMemoryEligible, verifyGteFactModel
 } from '../../src/server/recall/gte-memory';
 import { createLocalRerankClient } from '../../src/server/recall/rerank-local';
 import { RerankUnavailableError } from '../../src/server/recall/rerank';
@@ -536,5 +536,30 @@ describe('Stem GTE Memory remembered pair scores', () => {
     await expect(client.rerank('q', ['x'], 1)).rejects.toThrow('worker crashed');
     expect(await client.rerank('q', ['x'], 1)).toHaveLength(1);
     expect(h.fake.rerank).toHaveBeenCalledTimes(2);
+  });
+
+  it('head-caps long GTE rerank queries to 1,500 code points while preserving contextual prefixes and sharing pair cache', async () => {
+    const { h } = scoringManager();
+    const client = await readyClient(h);
+    // Plain query longer than GTE_MAX_CURRENT_CHARS (with surrogate pairs) is head-capped cleanly.
+    const prefix = '😀'.repeat(GTE_MAX_CURRENT_CHARS);
+    const longPlainA = prefix + ' trailing text A';
+    const longPlainB = prefix + ' different trailing text B';
+    expect(capGteQuery(longPlainA)).toBe(prefix);
+    await client.rerank(longPlainA, ['fact one'], 1);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(1);
+    expect(h.fake.rerank.mock.calls[0][0]).toBe(prefix);
+    // A second query with the same 1,500-codepoint head hits pairScores memo with zero extra worker calls.
+    await client.rerank(longPlainB, ['fact one'], 1);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(1);
+
+    // Contextual factQuery keeps earlier messages intact and caps only the Current message section.
+    const longCurrent = 'a'.repeat(GTE_MAX_CURRENT_CHARS) + 'Z'.repeat(500);
+    const contextual = client.factQuery!(longCurrent, ['Prior turn one', 'Prior turn two']);
+    const cappedContextual = capGteQuery(contextual);
+    expect(cappedContextual).toBe(client.factQuery!('a'.repeat(GTE_MAX_CURRENT_CHARS), ['Prior turn one', 'Prior turn two']));
+    await client.rerank(contextual, ['fact two'], 1);
+    expect(h.fake.rerank).toHaveBeenCalledTimes(2);
+    expect(h.fake.rerank.mock.calls[1][0]).toBe(cappedContextual);
   });
 });

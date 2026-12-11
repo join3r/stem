@@ -10,8 +10,12 @@ import { connectedDeviceIds } from '../startup/transport';
 // the mirror stands. Evaluated at call time so injection gets a per-turn answer.
 
 /** Attach deviceLabel/deviceConnected/orphaned/syncState to client folders. */
-export async function enrichConnectedFolders(folders: ConnectedFolder[]): Promise<ConnectedFolder[]> {
+export async function enrichConnectedFolders(
+  folders: ConnectedFolder[],
+  opts?: { includeSkipped?: boolean }
+): Promise<ConnectedFolder[]> {
   if (!folders.some((f) => f.origin)) return folders;
+  const includeSkipped = opts?.includeSkipped !== false;
   const devices = await readDevices();
   const labels = new Map(devices.map((d) => [d.id, d.label]));
   const connected = connectedDeviceIds();
@@ -19,7 +23,7 @@ export async function enrichConnectedFolders(folders: ConnectedFolder[]): Promis
     folders.map(async (f) => {
       if (!f.origin) return f;
       const label = labels.get(f.origin.deviceId);
-      const skipped = (await readMirrorSkipped(f.id)).length;
+      const skipped = includeSkipped ? (await readMirrorSkipped(f.id)).length : 0;
       return {
         ...f,
         // No label = the device was unpaired. The folder stays, marked — a person
