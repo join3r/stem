@@ -6535,6 +6535,23 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   // Last local-provider catalog sync (models.json); throttles listModels re-probes.
   private lastLocalSyncAt = 0;
 
+  // A model-catalog change (models.json) that arrived while a turn streamed;
+  // the restart that shows it waits for the next model listing.
+  private catalogRestartPending = false;
+
+  /**
+   * Write a changed built-in catalog (models ChatGPT launched after this pi
+   * release, see codex-discovery.ts) to models.json and restart pi so the
+   * picker lists them. A streaming turn is not cut: the restart then waits
+   * for the next time the model list is asked for.
+   */
+  async refreshModelCatalog(): Promise<void> {
+    const changed = await syncModelsConfig();
+    if (!changed || !this.anyRunningWorker()) return;
+    if (this.isTurnRunning()) this.catalogRestartPending = true;
+    else await this.restart();
+  }
+
   /**
    * Keep the local-provider catalog fresh: re-probe enabled Ollama/LM Studio
    * servers at most every 30s so newly pulled models appear without an app
@@ -6549,6 +6566,10 @@ export class PiRuntime extends EventEmitter implements ChatBackend {
   }
 
   private async maybeRefreshLocalModels(): Promise<void> {
+    if (this.catalogRestartPending && !this.isTurnRunning()) {
+      this.catalogRestartPending = false;
+      await this.restart().catch((e) => degrade('pi.modelCatalog', 'kept the old model list until the next restart', e));
+    }
     if (Date.now() - this.lastLocalSyncAt < 30_000) return;
     this.lastLocalSyncAt = Date.now();
     try {

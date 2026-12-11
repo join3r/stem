@@ -28,7 +28,7 @@ vi.mock('../../src/server/workspace/settings', () => ({
 
 // The built-in catalog backfill always writes its own block; these tests are
 // about local providers, so it stays out of the file here (catalog-backfill.test.ts).
-vi.mock('../../src/server/pi/catalog-backfill', () => ({ applyCatalogBackfill: () => undefined }));
+vi.mock('../../src/server/pi/catalog-backfill', () => ({ applyStemCatalog: async () => undefined }));
 
 function emptySettings(): LocalProvidersSettings {
   return {

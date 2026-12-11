@@ -4,11 +4,13 @@
 // a built-in provider gain models (an entry with a new id is added, one with an
 // existing id replaces the built-in), so Stem writes the missing ones there.
 //
-// Each entry is copied from pi's own catalog commit for that model, so the
-// picker, effort levels and cost match what the next pi release will ship.
-// When pi is bumped past these, move their ids to RETIRED_BACKFILL_IDS and
-// empty the list: the sync then strips the entries it wrote from users'
-// models.json and pi's built-in metadata takes over.
+// Two sources fill it: CATALOG_BACKFILL, written by hand, and the models
+// discovery found ChatGPT serving (codex-discovery.ts). When pi is bumped past
+// a hand-written entry, move its id to RETIRED_BACKFILL_IDS: the sync then
+// strips the entry from users' models.json and pi's built-in metadata takes
+// over. Discovered entries retire themselves the same way.
+
+import { readDiscoveryCache, type DiscoveryCache } from './codex-discovery';
 
 /** One model entry in pi's models.json shape. */
 export interface BackfillModel {
@@ -16,50 +18,18 @@ export interface BackfillModel {
   [key: string]: unknown;
 }
 
-const CODEX_BASE = {
-  api: 'openai-codex-responses',
-  baseUrl: 'https://chatgpt.com/backend-api',
-  reasoning: true,
-  input: ['text', 'image'],
-  maxTokens: 128000,
-  // GPT-6.2 rejects reasoning effort "none" and "minimal" (pi: GPT_6_NO_NONE_EFFORT_MODEL_IDS).
-  thinkingLevelMap: { off: null, minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
-  compat: {
-    supportsOpenAIGrammarTools: true,
-    supportsAdditionalTools: true,
-    supportsToolSearch: true,
-    supportsMidConvoSystemMessages: true
-  },
-  inputLimits: { images: { resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4718592, jpegQuality: 80 } } }
-};
-
-/** Long-context tier: OpenAI doubles input and adds half to output above 272k. */
-function cost(input: number, output: number, cacheRead: number, cacheWrite: number) {
-  return {
-    input,
-    output,
-    cacheRead,
-    cacheWrite,
-    tiers: [
-      { inputTokensAbove: 272000, input: input * 2, output: output * 1.5, cacheRead: cacheRead * 2, cacheWrite: cacheWrite * 2 }
-    ]
-  };
-}
-
 /**
- * Per built-in provider, the models to add. GPT-6.2 Astra and Sol launched
- * 2026-11-17; pi added them on main the same day (earendil-works/pi
- * "feat(ai,coding-agent): add GPT-6.2 Astra and GPT-6.2 Sol"), after 1.5.2.
+ * Per built-in provider, the models to add by hand. Empty while the bundled pi
+ * lists everything Stem knows of; models ChatGPT launches later reach the picker
+ * through discovery (codex-discovery.ts) without a Stem release.
  */
-export const CATALOG_BACKFILL: Record<string, BackfillModel[]> = {
-  'openai-codex': [
-    { ...CODEX_BASE, id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', cost: cost(8, 40, 0.4, 10), contextWindow: 272000 },
-    { ...CODEX_BASE, id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', cost: cost(2, 10, 0.1, 2.5), contextWindow: 500000 }
-  ]
-};
+export const CATALOG_BACKFILL: Record<string, BackfillModel[]> = {};
 
 /** Ids Stem backfilled in earlier builds and must now remove again. */
-export const RETIRED_BACKFILL_IDS: Record<string, string[]> = {};
+export const RETIRED_BACKFILL_IDS: Record<string, string[]> = {
+  // Listed by hand until pi 1.6.0 shipped them.
+  'openai-codex': ['gpt-6.2-astra', 'gpt-6.2-sol']
+};
 
 interface ProviderBlock {
   models?: Array<{ id: string; [key: string]: unknown }>;
@@ -90,4 +60,30 @@ export function applyCatalogBackfill(
     if (Object.keys(block).length) providers[provider] = block;
     else delete providers[provider];
   }
+}
+
+/**
+ * The hand-written backfill plus what discovery last found, applied to the
+ * providers of models.json in place.
+ */
+export async function applyStemCatalog(providers: Record<string, ProviderBlock>): Promise<void> {
+  const [backfill, retired] = mergeDiscovered(await readDiscoveryCache());
+  applyCatalogBackfill(providers, backfill, retired);
+}
+
+const CODEX = 'openai-codex';
+
+export function mergeDiscovered(
+  discovered: DiscoveryCache | null,
+  backfill: Record<string, BackfillModel[]> = CATALOG_BACKFILL,
+  retired: Record<string, string[]> = RETIRED_BACKFILL_IDS
+): [Record<string, BackfillModel[]>, Record<string, string[]>] {
+  if (!discovered) return [backfill, retired];
+  const hand = backfill[CODEX] ?? [];
+  const handIds = new Set(hand.map((m) => m.id));
+  const found = discovered.models.filter((m) => !handIds.has(m.id));
+  return [
+    { ...backfill, ...(hand.length || found.length ? { [CODEX]: [...hand, ...found] } : {}) },
+    { ...retired, [CODEX]: [...new Set([...(retired[CODEX] ?? []), ...discovered.owned])] }
+  ];
 }

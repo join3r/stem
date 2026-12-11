@@ -26,6 +26,7 @@ import {
   type IpcDeps
 } from './ipc';
 import { degrade } from './degrade';
+import { refreshCodexDiscovery } from './pi/codex-discovery';
 import { createServerUpgrader } from './upgrade';
 import { InterStemService } from './interstem/service';
 import { log } from './log';
@@ -295,6 +296,31 @@ function chooseDefaultModel(models: ModelSummary[]): string | null {
 }
 
 /**
+ * Ask ChatGPT which models it serves now, so one launched after this build's
+ * pi release reaches the picker without a Stem update (pi/codex-discovery.ts).
+ * Nothing to do when not signed in to ChatGPT.
+ */
+let codexDiscovery: Promise<void> | null = null;
+function discoverCodexModels(): Promise<void> {
+  if (E2E) return Promise.resolve();
+  codexDiscovery ??= (async () => {
+    // quiet: a failed refresh reads as signed out, and then there is nothing to ask.
+    const token = await providerAuth?.accessToken('openai-codex').catch(() => undefined);
+    if (!token) return;
+    const { changed, added } = await refreshCodexDiscovery(token);
+    if (changed) log('pi', 'ChatGPT serves models this pi does not list; adding them', { added });
+    if (changed) await runtime?.refreshModelCatalog?.();
+  })()
+    .catch((err) => degrade('pi.codexDiscovery', 'kept the last known list of ChatGPT models', err))
+    .finally(() => {
+      codexDiscovery = null;
+    });
+  return codexDiscovery;
+}
+const CODEX_DISCOVERY_DELAY_MS = 20_000;
+const CODEX_DISCOVERY_EVERY_MS = 60 * 60 * 1000;
+
+/**
  * Post-sign-in sequence: persist a default model matching the new provider,
  * restart pi so it re-reads auth.json (it loads credentials once at spawn),
  * and bring up the scheduler. Returns the fresh status for the renderer.
@@ -326,6 +352,7 @@ async function onAuthenticated(): Promise<RuntimeStatus> {
   });
   void scheduler?.start();
   recoverDroppedMail();
+  void discoverCodexModels();
   return runtime!.status();
 }
 
@@ -930,6 +957,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   // In-app provider sign-in for the onboarding wizard. Writes the same isolated
   // auth.json the pi subprocess reads; progress is pushed to the client.
   providerAuth = new ProviderAuth(join(piHome(), 'auth.json'), (event) => emit('auth:event', event));
+  // New ChatGPT models: checked shortly after start (off the boot path) and hourly.
+  setTimeout(() => void discoverCodexModels(), CODEX_DISCOVERY_DELAY_MS).unref();
+  setInterval(() => void discoverCodexModels(), CODEX_DISCOVERY_EVERY_MS).unref();
 
   // True while a turn runs on any surface — a desktop window, a phone — or the
   // user interacted within `idleMs`. Drives the scheduler's defer/preempt signal

@@ -16,7 +16,7 @@ import { piModelsConfigPath } from '../workspace/paths';
 import { readSettings } from '../workspace/settings';
 import { replaceFile } from '../replace-file';
 import { llmRelay } from '../llm-device/router';
-import { applyCatalogBackfill } from './catalog-backfill';
+import { applyStemCatalog } from './catalog-backfill';
 
 // Stem's custom-providers config for the pi backend (models.json under the
 // isolated pi home). OpenAI-compatible servers (Ollama, LM Studio, and a custom
@@ -526,7 +526,7 @@ export function syncModelsConfig(): Promise<boolean> {
 
     // Models a built-in provider already serves but this pi release doesn't
     // list yet (see catalog-backfill.ts).
-    applyCatalogBackfill(config.providers);
+    await applyStemCatalog(config.providers);
 
     const changed = JSON.stringify(config) !== before;
     if (changed) await writeModelsConfig(config);

@@ -405,6 +405,8 @@ export interface ChatBackend extends EventEmitter {
   isTurnRunning(): boolean;
   /** Re-check the local model servers now, restarting when their list changed. Absent = nothing to check. */
   refreshLocalModels?(): Promise<void>;
+  /** Apply a changed built-in model catalog (newly discovered ChatGPT models). Absent = nothing to apply. */
+  refreshModelCatalog?(): Promise<void>;
   shutdown(timeoutMs?: number): Promise<void>;
   newConversation(): Promise<void>;
   /** Eagerly spawn the backend process and connect MCP servers so the first turn
