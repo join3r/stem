@@ -12,13 +12,46 @@ Maintainer notes:
   date, tag.
 -->
 
-## 0.8.5 — Unreleased
+## 0.8.1 — 2026-12-12
+
+### Added
+
+- **Message queue.** Press Enter while Stem is replying to queue your next message. To steer
+  the current reply instead, press ⌘Enter on Mac or Ctrl+Enter on Windows and Linux.
+- **People.** Ask Stem in chat to add a detail to someone's card, such as how you met.
+
+### Changed
+
+- **Voice chat** starts reading a reply as Stem writes it and highlights the passage you hear.
+  The voice panel shows when Stem is listening or speaking and lets you end the call.
+- **Faster replies.** When you pause while typing, Stem sends your draft to your server
+  to find relevant memories and skills before you press Send.
+- **Ask about this window** uploads a smaller picture while you type. Your question appears
+  as soon as you send it, even if the picture is still uploading.
+- **New ChatGPT models** appear automatically as they become available to your account.
+- **Fewer repeat questions.** Stem checks memory before asking you about your own history
+  or documents.
+- **Background work.** When Stem starts a job, it now tries to report the result
+  in the same reply.
+- **Editing long messages** is easier. The editor expands to fit your text and opens with
+  the cursor at the end.
+- **Keyboard navigation.** Tab stays inside the open dialog, and closing it returns you
+  to where you were.
+- **Large connected folders** use much less upload traffic when syncing.
 
 ### Fixed
 
-- **The "can't reach its server" banner** no longer flashes on slow connections while the server
-  is fine.
-- **Big connected folders** sync with far less upload traffic.
+- **You can stop a scheduled task by replying to its mail**, even if you set it up in a
+  different chat. Previously, Stem couldn't find the task.
+- **Late mail replies now arrive** even if Stem had already marked delivery as failed.
+- **Quick Chat text stays readable on Mac** when Stem and macOS use different light or
+  dark themes.
+- **The "can't reach its server" banner** no longer flashes on slow connections while the
+  server is fine.
+- **Stem could hang on quit** after a network change or while offline. It now closes even
+  if a network lookup gets stuck.
+- **Mac updates could get stuck** after a failed installation. Stem now clears the failed
+  attempt so the next update can finish.
 
 ## 0.8.0 — 2026-11-23
 

@@ -697,7 +697,7 @@ describe('reranker settings migration + coercion', () => {
   });
 
   it('stores one model: GTE drops the catalog id, a catalog pick drops GTE', async () => {
-    // The shape Stem wrote before 0.8.5: a catalog id kept beside the GTE choice.
+    // The shape Stem wrote before 0.8.1: a catalog id kept beside the GTE choice.
     writeFileSync(path, JSON.stringify({ retrieval: { reranker: {
       mode: 'local', localModel: 'qwen3-reranker-0.6b', factModel: GTE
     } } }));
